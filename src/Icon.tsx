@@ -13,7 +13,14 @@ const ART = {
   paper: ['............', '..tttttttt..', '..tkkkkkkt..', '..tttttttt..', '..tkkkkktt..', '..tttttttt..', '..tkkkkkkt..', '..tttttttt..', '..tkkkkttt..', '..tttttttt..', '..tttttttt..', '............'],
   lamp: ['.....kk.....', '....k..k....', '...kkkkkk...', '...kyyyyk...', '..kyywwyyk..', '..kyywwyyk..', '..kyywwyyk..', '..kyyyyyyk..', '...kyyyyk...', '...kkkkkk...', '..kkkkkkkk..', '............'],
   cold: ['.....kk.....', '....kwwk....', '....kwwk.yy.', '....kwrk....', '....kwrk.yy.', '....kwrk....', '....kwrk.yy.', '...kwrrwk...', '..kwrrrrwk..', '..kwrrrrwk..', '...kwwwwk...', '....kkkk....'],
+  flag: ['............', '..kkrrrrr...', '..kkrrrrrrr.', '..kkrrrrr...', '..kk........', '..kk........', '..kk........', '..kk........', '..kk........', '.kkkk.......', 'wwwwwwwwwwww', 'cccccccccccc'],
   clock: ['............', '...kkkkkk...', '..kwwwwwwk..', '.kwwwkwwwwk.', '.kwwwkwwwwk.', '.kwwwkwwwwk.', '.kwwwkkkwwk.', '.kwwwwwwwwk.', '.kwwwwwwwwk.', '..kwwwwwwk..', '...kkkkkk...', '............'],
+  dry: ['.....y......', '.y...y...y..', '..y.....y...', '....yyy.....', '...yyyyy....', 'yy.yyyyy.yy.', '...yyyyy....', '....yyy.....', '..y.....y...', '.y...y...y..', '.....y......', '............'],
+  night: ['............', '....yyy.....', '...yyy......', '..yyy.......', '..yyy.......', '..yyy....y..', '..yyyy..yy..', '...yyyyyyy..', '....yyyyy...', '............', '............', '............'],
+  rain: ['............', '....kkk.....', '...kwwwkk...', '..kwwwwwwk..', '.kwwwwwwwwk.', '.kkkkkkkkkk.', '............', '..b..b..b...', '..b..b..b...', '............', '....b..b....', '....b..b....'],
+  light: ['............', '....kkk.....', '...kwwwkk...', '..kwwwwwwk..', '.kwwwwwwwwk.', '.kkkkkkkkkk.', '............', '............', '.....bb.....', '.....bb.....', '............', '............'],
+  steady: ['............', '....kkk.....', '...kwwwkk...', '..kwwwwwwk..', '.kwwwwwwwwk.', '.kkkkkkkkkk.', '............', '..bb....bb..', '..bb....bb..', '............', '.....bb.....', '.....bb.....'],
+  heavy: ['............', '....kkk.....', '...kwwwkk...', '..kwwwwwwk..', '.kwwwwwwwwk.', '.kkkkkkkkkk.', '.bb..bb..bb.', '.bb..bb..bb.', '............', '...bb..bb...', '...bb..bb...', '............'],
   car: ['............', '............', '....rrrrr...', '...rwwrwwr..', '..rwwwrwwwr.', '.rrrrrrrrrr.', 'rrrrrrrrrrry', 'rrkkrrrrkkrr', '..kk....kk..', '............', '............', '............'],
 };
 export type IconName = keyof typeof ART;

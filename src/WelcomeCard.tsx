@@ -28,18 +28,26 @@ export const firstPlan = (now: string): Plan => {
   return { from: known('Manali')!, to: known('Sissu')!, date, goAt: '09:00', backDate: date, backAt: '14:00', oneWay: false, car: 'small', chains: false, hasRoom: false, party: { kids: false, elders: false } };
 };
 
-interface Props { open: boolean; start: Plan; now: string; onClose: () => void; onPlan: (p: Plan) => void; onWatch: () => void }
+interface Props { open: boolean; start: Plan; now: string; onClose: () => void; onPlan: (p: Plan) => void }
 
 export const CAR_LIST: Car[] = ['small', '4x4', 'bike', 'bus'];
 export const CAR_LABEL: Record<Car, string> = { small: 'Normal car', '4x4': '4x4', bike: 'Bike', bus: 'Tempo, bus' };
 const HINT: Record<Car, string> = { small: 'Swift, Creta', '4x4': 'Thar, Jimny', bike: 'or scooter', bus: '10+ seats' };
 
 /** The first thing people see: five easy questions, no map words. */
-export function WelcomeCard({ open, start, now, onClose, onPlan, onWatch }: Props) {
+export function WelcomeCard({ open, start, now, onClose, onPlan }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [p, setP] = useState(start);
   const [missing, setMissing] = useState(false);
-  const set = (o: Partial<Plan>) => setP((x) => ({ ...x, ...o }));
+  const set = (o: Partial<Plan>) => setP((x) => {
+    const n = { ...x, ...o };
+    // On a day trip the way back must come after the way up, so move it along.
+    if (!n.oneWay && n.backDate === n.date && n.backAt <= n.goAt) {
+      const later = HALF_HOURS[HALF_HOURS.indexOf(n.goAt) + 10];
+      if (later) n.backAt = later; else { n.backDate = addDays(n.date, 1); n.backAt = '10:00'; }
+    }
+    return n;
+  });
   const today = now.slice(0, 10);
   const soon = HALF_HOURS.filter((t) => p.date !== today || t > now.slice(11)); // no start times that have passed
   const days = (from: string, count: number) => Array.from({ length: count }, (_, i) => addDays(from, i)).filter((d) => d < addDays(today, DAYS));
@@ -87,7 +95,7 @@ export function WelcomeCard({ open, start, now, onClose, onPlan, onWatch }: Prop
                 {days(p.date, DAYS).map((d) => <option key={d} value={d}>{d === p.date ? 'Same day' : d === addDays(p.date, 1) ? `Next day, ${dayName(d, now).split(', ')[1]}` : dayName(d, now)}</option>)}
                 <option value="no">One way, no return</option>
               </select>
-              {!p.oneWay && <select aria-label="Start back at" value={p.backAt} onChange={(e) => set({ backAt: e.target.value })}>{HALF_HOURS.filter((t) => t >= '05:00' && t <= '22:00' && (nights > 0 || t > p.goAt)).map((t) => <option key={t} value={t}>{clock(t)}</option>)}</select>}
+              {!p.oneWay && <select aria-label="Start back at" value={p.backAt} onChange={(e) => set({ backAt: e.target.value })}>{HALF_HOURS.filter((t) => nights > 0 || t > p.goAt).map((t) => <option key={t} value={t}>{clock(t)}</option>)}</select>}
             </fieldset>
           </div>
 
@@ -113,7 +121,6 @@ export function WelcomeCard({ open, start, now, onClose, onPlan, onWatch }: Prop
 
           <div className="go">
             <button className="ask">Can we go?</button>
-            <button type="button" className="watch" onClick={onWatch}>Wanna have fun in the snow? Take a ride!</button>
           </div>
         </form>
       </div>

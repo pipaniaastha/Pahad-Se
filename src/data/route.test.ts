@@ -73,6 +73,10 @@ describe('finding the road', () => {
     const l = line.map(([lon, lat]) => ({ lat, lon })); const s = sample(l, 5);
     expect(s[0]).toEqual(l[0]); expect(s[4]).toEqual(l[2]); expect(km(l[0], l[2])).toBeGreaterThan(25);
   });
+  it('uses the coldest point when no place has more snow', () => {
+    const at = (tempC: number) => [{ time: '2026-12-19T03:00', tempC, mm: 0 }];
+    expect(worstOf([at(3), at(-8), at(1)], 4)[0].tempC).toBe(-8);
+  });
   it('keeps the snowiest point each hour, and drops hours missing anywhere', () => {
     const t = 'T01:00'; const w = worstOf([[{ time: t, tempC: 12, mm: 9 }, { time: 'b', tempC: 0, mm: 0 }], [{ time: t, tempC: -1, mm: 2 }]], 4);
     expect(w).toEqual([{ time: t, tempC: -1, mm: 2 }]);

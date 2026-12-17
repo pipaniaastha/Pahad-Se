@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asSnow, coldLevel, degrees, plainSnow, snowLevel } from './levels';
+import { asSnow, coldLevel, degrees, plainSnow, snowLevel, summary } from './levels';
 
 describe('plain words for snow and cold', () => {
   it('snow steps', () => expect([0, 0.09, 0.1, 0.49, 0.5, 0.99, 1, 3].map(snowLevel)).toEqual(['none', 'none', 'light', 'light', 'steady', 'steady', 'heavy', 'heavy']));
@@ -11,4 +11,10 @@ describe('plain words for snow and cold', () => {
     expect(plainSnow('No numbers here.')).toBe('No numbers here.');
   });
   it('never shows minus zero', () => expect([degrees(-0.3), degrees(-5.6), degrees(3.2)]).toEqual(['0°C', '−6°C', '3°C']));
+  it('sums up a few hours by the worst sky and the coldest hour', () => {
+    const h = (tempC: number, mm: number) => ({ time: '', tempC, mm });
+    expect(summary([h(3, 0), h(-2, 0.2), h(0, 1.5)])).toEqual({ sky: 'heavy', tempC: -2 });
+    expect(summary([h(9, 2), h(8, 0)])).toEqual({ sky: 'rain', tempC: 8 });
+    expect(summary([h(1, 0), undefined])).toBeNull();
+  });
 });

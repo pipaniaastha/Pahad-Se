@@ -6,15 +6,12 @@ import type { Answer, Car } from './engine/types';
 interface Props {
   up: Answer; back: Answer; car: Car;
   leave: number; // hour they leave Manali
-  home: number; // hour they leave Sissu. Past 24 means the next day.
+  goHome: number; // hour they start back
   snowAt: (hour: number) => number; // forecast snow in mm for that hour
-  onClock: (hour: number) => void;
   onCar: () => void;
   oneWay?: boolean; // the car stays at the far end
   tunnel: boolean; // draw the Atal Tunnel, or an open mountain road
-  playing: boolean; // only true after someone presses play
-  pausedAt: number | null; // where Stop was pressed. null: show the time they leave for home
-  onEnd: () => void;
+  show: 'up' | 'back'; // which drive the picture shows: setting off, or starting back
 }
 type Ctx = CanvasRenderingContext2D;
 
@@ -108,13 +105,13 @@ export function sprite(c: Ctx, art: string[], x: number, y: number, flip = false
 }
 
 function layout(W: number, H: number) {
-  const floor = Math.round(H * (W < 150 ? 0.7 : 0.745));
+  const floor = Math.round(H * 0.83);
   const road = (x: number) => {
     const t = x / W;
     const rise = Math.sin(Math.min(1, t / 0.42) * Math.PI / 2) * 9 - Math.max(0, (t - 0.64) / 0.36) ** 1.4 * 7;
     return Math.round(floor - rise);
   };
-  return { road, x: { manali: W * 0.05, gate1: W * 0.29, in: W * 0.42, out: W * 0.62, gate2: W * 0.755, sissu: W * 0.86 } };
+  return { road, x: { manali: W * 0.05, gate1: W * (W < 150 ? 0.29 : 0.365), in: W * (W < 150 ? 0.42 : 0.47), out: W * 0.62, gate2: W * 0.755, sissu: W * 0.86 } };
 }
 
 export function tree(c: Ctx, x: number, y: number, s: number) {
@@ -136,7 +133,7 @@ export const windows = (c: Ctx, x: number, y: number) => { c.fillRect(x + 2, y -
 
 function backdrop(c: Ctx, W: number, H: number, hour: number, tunnel: boolean) {
   const [top, low] = sky(hour);
-  const bands = 14; const skyH = Math.round(H * 0.74);
+  const bands = 14; const skyH = Math.round(H * 0.82);
   for (let y = 0; y < H; y++) { c.fillStyle = rgb(mix(top, low, Math.min(bands, Math.floor(y / skyH * bands)) / bands)); c.fillRect(0, y, W, 1); }
   const dark = darkness(hour);
   if (dark > 0.4) for (let i = 0; i < 60; i++) { c.fillStyle = `rgba(255,255,255,${dark * (0.4 + noise(i) * 0.6)})`; c.fillRect(Math.floor((0.46 + noise(i + 9) * 0.54) * W), Math.floor(noise(i + 70) * H * 0.45), 1, 1); }
@@ -182,23 +179,20 @@ function backdrop(c: Ctx, W: number, H: number, hour: number, tunnel: boolean) {
     c.fillStyle = '#b9c8dc'; c.fillRect(gx - 8, y - 12, 16, 16); c.fillRect(gx - 6, y - 14, 12, 2);
     c.fillStyle = '#f8fcff'; c.fillRect(gx - 7, y - 15, 14, 2); c.fillStyle = '#26283b'; c.fillRect(gx - 5, y - 9, 10, 13); c.fillRect(gx - 4, y - 11, 8, 2);
   }
-  for (const [t, s] of [[0.015, 5], [0.19, 5], [0.215, 4], [0.35, 4], [0.685, 4], [0.71, 5], [0.985, 5]]) tree(c, Math.round(t * W), road(t * W) + 1, s);
+  for (const [t, s] of [[0.015, 5], [0.19, 5], [0.215, 4], [W < 150 ? 0.35 : 0.25, 4], [0.685, 4], [0.71, 5], [0.985, 5]]) tree(c, Math.round(t * W), road(t * W) + 1, s);
 }
 
 export function PixelScene(props: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const live = useRef(props);
-  const play = useRef({ clock: props.leave, hold: 0 });
   live.current = props;
-  // Play starts in the morning, or carries on from where Stop was pressed.
-  useEffect(() => { if (props.playing) play.current = { clock: live.current.pausedAt ?? live.current.leave, hold: 400 }; }, [props.playing, props.leave, props.home]);
 
   useEffect(() => {
     const canvas = ref.current!;
     const c = canvas.getContext('2d')!;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const stage = document.createElement('canvas'); const s = stage.getContext('2d')!;
-    let W = 0; let H = 0; let key = ''; let raf = 0; let last = 0; let told = -1; let flakes = 0; let done = false; let carX = 0; let carY = 0;
+    let W = 0; let H = 0; let key = ''; let raf = 0; let last = 0; let flakes = 0; let carX = 0; let carY = 0;
     const puffs: { x: number; y: number; t: number }[] = [];
 
     const resize = () => {
@@ -210,44 +204,22 @@ export function PixelScene(props: Props) {
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       if (now - last < 50 || !W) return;
-      const dt = Math.min(120, now - last); last = now;
-      const { up, back, car, leave, home: homeTime, snowAt, onClock, tunnel, playing, pausedAt, onEnd, oneWay } = live.current;
-      const goHome = oneWay ? leave + 900 : homeTime;
-      const rest = still || !playing;
+      last = now;
+      const { up, back, car, leave, goHome, snowAt, tunnel, show, oneWay } = live.current;
       const { road, x } = layout(W, H); const cw = 18;
       const g1 = x.gate1 - cw - 3; const g2 = x.gate2 + 5;
 
-      // Move the clock: slowly while driving, quickly while waiting.
-      const p = play.current;
-      const atG1 = leave + 1.2; const inSissu = Math.min(leave + 2.5, goHome); const atG2 = goHome + 0.3;
+      const home = show === 'back' && !oneWay;
+      const at = home ? goHome : leave;
       const stuckUp = up === 'DONT_GO'; const stuckBack = back === 'DONT_GO';
-      const end = stuckUp ? atG1 + 4 : oneWay ? inSissu + 1 : stuckBack ? Math.max(goHome + 5, Math.ceil(goHome / 24) * 24) : goHome + 2;
-      if (rest) p.clock = pausedAt ?? (oneWay ? leave : goHome);
-      else if (p.hold > 0) p.hold -= dt;
-      else {
-        const waiting = (stuckUp && p.clock > atG1) || (p.clock > inSissu && p.clock < goHome) || (stuckBack && p.clock > atG2);
-        const before = p.clock;
-        p.clock += dt / 1000 * (waiting ? (goHome - leave > 24 && p.clock < goHome ? (oneWay ? 0.6 : Math.max(5, (goHome - leave) / 6)) : 1.7) : 0.6);
-        for (const [gate, a] of [[atG1, up], [atG2, back]] as [number, Answer][]) if (a === 'CALL_FIRST' && before < gate && p.clock >= gate) p.hold = 1100;
-        if (p.clock >= goHome && before < goHome) p.hold = Math.max(p.hold, 500);
-        if (p.clock >= end) { p.clock = end; if (done) { done = false; onEnd(); } else { p.hold = 2200; done = true; } } else done = false;
-      }
-      const clock = ((p.clock % 24) + 24) % 24; const dark = darkness(clock);
-      const quarter = Math.floor(p.clock * 4 + 0.001) / 4;
-      if (quarter !== told) { told = quarter; onClock(quarter); }
+      const clock = ((at % 24) + 24) % 24; const dark = darkness(clock);
       const tick = Math.round(clock * 12);
       const want2 = `${tick}${tunnel}`;
       if (key !== want2) { backdrop(s, W, H, tick / 12, tunnel); key = want2; }
       c.drawImage(stage, 0, 0);
 
-      // Where the car is depends only on the clock and the two gates.
-      const go = (from: number, to: number, a: number, b: number) => from + (to - from) * clamp((p.clock - a) / (b - a));
-      let pos: number; const home = p.clock >= goHome - 0.02 && !stuckUp;
-      if (p.clock <= atG1 || stuckUp) pos = go(x.manali, g1, leave, atG1);
-      else if (p.clock < goHome) pos = go(g1, x.sissu, atG1, inSissu);
-      else if (p.clock <= atG2 || stuckBack) pos = go(x.sissu, g2, goHome, atG2);
-      else pos = go(g2, x.manali, atG2, goHome + 2);
-      if (rest && pausedAt === null && stuckBack && !stuckUp) pos = g2;
+      // A blocked car waits at its gate. Otherwise it is where that drive starts.
+      const pos = home ? (stuckBack ? g2 : x.sissu) : stuckUp ? g1 : x.manali;
       const inside = tunnel && pos + cw / 2 > x.in && pos + cw / 2 < x.out;
 
       const houses = [W * 0.045, W * 0.115, W * 0.885, W * 0.945].map(Math.round);
@@ -271,7 +243,7 @@ export function PixelScene(props: Props) {
       if (dark > 0.1) {
         if (tunnel) for (const px of [x.in, x.out]) { const gx = Math.round(px); const y = road(gx); for (let i = 3; i >= 0; i--) { c.fillStyle = `rgba(255,190,92,${dark * 0.2})`; c.fillRect(gx - 5 - i * 2, y - 9 - i * 2, 10 + i * 4, 13 + i * 2); } c.fillStyle = `rgba(255,214,130,${dark * 0.85})`; c.fillRect(gx - 4, y - 8, 8, 12); }
       }
-      for (const f of [0.155, 0.375, 0.665, 0.965]) {
+      for (const f of [0.155, W < 150 ? 0.375 : 0.33, 0.665, 0.965]) {
         const gx = Math.round(W * f); const y = road(gx); c.fillStyle = '#3b3f58'; c.fillRect(gx, y - 10, 1, 10);
         if (dark > 0.1) { c.fillStyle = `rgba(255,206,110,${dark * 0.2})`; c.fillRect(gx - 4, y - 15, 9, 9); c.fillRect(gx - 2, y - 17, 5, 13); }
         c.fillStyle = dark > 0.1 ? '#ffe08a' : '#8d95ab'; c.fillRect(gx - 1, y - 12, 3, 2);
@@ -280,7 +252,7 @@ export function PixelScene(props: Props) {
       if (dark > 0.15 && !inside) { c.fillStyle = 'rgba(255,226,140,.45)'; for (let i = 0; i < 9; i++) c.fillRect(home ? carX - 2 - i : carX + cw + 1 + i, carY + 4 - Math.floor(i / 4), 1, 2 + Math.floor(i / 2)); }
       houses.forEach((hx, n) => { for (let i = 0; i < 4; i++) { const r = ((now / 900 + i + n * 0.4) % 4); c.fillStyle = `rgba(240,246,252,${0.75 - r * 0.18})`; c.fillRect(hx + 10 + Math.round(Math.sin(r * 1.6 + n) * 1.5), road(hx) - 20 - Math.round(r * 4), 2 + (r > 2 ? 1 : 0), 2); } });
 
-      ([[x.gate1, up, false, !home], [x.gate2, back, !home && !rest, home]] as [number, Answer, boolean, boolean][]).slice(0, oneWay ? 1 : 2).forEach(([px, a, letIn, active]) => {
+      ([[x.gate1, up, !home], [x.gate2, back, home]] as [number, Answer, boolean][]).slice(0, oneWay ? 1 : 2).forEach(([px, a, active]) => {
         const gx = Math.round(px); const y = road(gx) + 1;
         // Red, amber or blue light. The gate ahead of the car pulses, and all lights grow at night.
         const beat = active && !still ? 0.5 + Math.sin(now / (a === 'DONT_GO' ? 190 : 420)) * 0.5 : 0.4;
@@ -289,12 +261,12 @@ export function PixelScene(props: Props) {
         c.globalAlpha = 0.16 + dark * 0.14; c.fillRect(gx - 9, y + 4, 18, 2); c.fillRect(gx - 6, y + 6, 12, 1); c.globalAlpha = 1;
         c.fillRect(gx - 2, y - 19, 4, 4); c.fillStyle = '#fff'; c.fillRect(gx - 1, y - 18, 1, 1);
         c.fillStyle = '#3b3f58'; c.fillRect(gx - 1, y - 15, 2, 15);
-        const lift = letIn ? 1.35 : a === 'DONT_GO' ? 0 : a === 'CALL_FIRST' ? 0.6 : 1.35;
+        const lift = a === 'DONT_GO' ? 0 : a === 'CALL_FIRST' ? 0.6 : 1.35;
         for (let i = 1; i < 18; i++) { c.fillStyle = Math.floor(i / 3) % 2 ? '#fff' : '#d8483e'; c.fillRect(gx + Math.round(Math.cos(lift) * i), y - 10 - Math.round(Math.sin(lift) * i), lift ? 2 : 1, 2); }
       });
 
       // snow, only when the forecast has snow in this hour
-      const mm = snowAt(p.clock); const want = mm > 0 ? W * H / 420 * Math.min(1, 0.2 + mm / 4) : 0;
+      const mm = snowAt(at); const want = mm > 0 ? W * H / 420 * Math.min(1, 0.2 + mm / 4) : 0;
       flakes += (want - flakes) * (still ? 1 : 0.12); const n = Math.round(flakes);
       c.fillStyle = '#ffffff';
       for (let i = 0; i < n; i++) { const v = 0.012 + noise(i) * 0.014; const y = still ? noise(i + 5) * H : (noise(i + 5) * H + now * v) % H; const xx = (noise(i + 33) * W + (still ? 0 : Math.sin(now / 900 + i) * 2) - y * 0.12 + W) % W; c.fillRect(Math.floor(xx), Math.floor(y), i % 5 ? 1 : 2, i % 5 ? 1 : 2); }

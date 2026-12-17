@@ -1,5 +1,6 @@
 // Plain words for snow and cold. These only describe the forecast. They never change the answer.
 import { LIMITS } from './rules';
+import type { ForecastHour } from './types';
 
 export type SnowLevel = 'none' | 'light' | 'steady' | 'heavy';
 export type ColdLevel = 'mild' | 'near' | 'freezing';
@@ -23,3 +24,17 @@ export const plainSnow = (text: string) => text.replace(/(\d+(?:\.\d+)?) mm\b/g,
 export const degrees = (t: number) => `${Math.round(t) < 0 ? '−' : ''}${Math.abs(Math.round(t))}°C`;
 /** Rain is not snow: above the limit the amount does not count. */
 export const asSnow = (h: { tempC: number; mm: number }) => (h.tempC <= LIMITS.snowTempC ? h.mm : 0);
+
+export type Sky = 'dry' | 'rain' | 'light' | 'steady' | 'heavy';
+export const SKY_WORDS: Record<Sky, string> = { dry: 'Dry', rain: 'Rain', light: 'Light snow', steady: 'Steady snow', heavy: 'Heavy snow' };
+const ORDER: Sky[] = ['dry', 'rain', 'light', 'steady', 'heavy'];
+const skyOf = (h: ForecastHour): Sky => {
+  const s = snowLevel(asSnow(h));
+  return s !== 'none' ? s : h.mm >= SNOW_STEPS.light && h.tempC > LIMITS.snowTempC ? 'rain' : 'dry';
+};
+/** The worst sky and the coldest hour in a few hours. If one hour is missing, we say nothing. */
+export function summary(hours: (ForecastHour | undefined)[]): { sky: Sky; tempC: number } | null {
+  if (!hours.length || hours.some((h) => !h)) return null;
+  const all = hours as ForecastHour[];
+  return { sky: ORDER[Math.max(...all.map((h) => ORDER.indexOf(skyOf(h))))], tempC: Math.min(...all.map((h) => h.tempC)) };
+}

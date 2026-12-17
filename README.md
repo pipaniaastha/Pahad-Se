@@ -61,7 +61,7 @@ The snow steps come from [Yr](https://hjelp.yr.no/hc/en-us/articles/115003696813
 
 ## Known limits
 
-- For Manali to Sissu, it checks snow at one point near the tunnel. On other roads, it checks 5 to 15 points and counts the snowiest one each hour.
+- For Manali to Sissu, it checks snow at Manali, the Atal Tunnel and Sissu. Past days have saved forecasts for the tunnel only. On other roads, it checks 5 to 15 points. The snowiest point counts each hour.
 - Driving times on other roads are map times plus 30%, which is our own estimate. The map does not know about winter closures.
 - It does not have a live police feed. A person adds each order.
 - Each saved forecast hour was predicted about 24 hours earlier, so hours after 9 PM come from a forecast made slightly after the replay's "now". This changes no replay answer.
