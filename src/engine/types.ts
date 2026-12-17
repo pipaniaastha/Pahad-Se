@@ -13,6 +13,14 @@ export interface Trip {
   hasRoom: boolean;
 }
 
+export interface Route {
+  from: string;
+  to: string;
+  hours: number; // driving time one way
+  /** full: every order for this road is tracked. passes: only the tunnel part is. none: no orders are tracked. */
+  orders: 'full' | 'passes' | 'none';
+}
+
 export interface Order {
   id: string;
   office: 'Kullu' | 'Lahaul-Spiti';

@@ -2,7 +2,10 @@
 
 **If we go up, will we get home tonight?**
 
-PahadSe checks a Manali to Sissu trip in winter, both the way up and the way back, for your car and your timings.
+Type where you start and where you are going. PahadSe checks the way up and the way back, for your car and your timings.
+
+- **Manali to Sissu:** snow forecast and road orders.
+- **Any other road in India:** snow forecast only. We do not track road orders there yet, so the answer is never better than "Call first".
 
 ## Run it
 
@@ -23,13 +26,13 @@ Fixed rules decide. They are in `src/engine/rules.ts`, with tests beside them. N
 
 ## Known limits
 
-- It checks snow at one point near the tunnel.
+- For Manali to Sissu, it checks snow at one point near the tunnel. On other roads, it checks 5 to 15 points and counts the snowiest one each hour.
+- Driving times on other roads are map times plus 30%, which is our own estimate. The map does not know about winter closures.
 - It does not have a live police feed. A person adds each order.
-- The forecast for 7 to 9 December is not saved yet, so the 9 December replay says so.
 - Each saved forecast hour was predicted about 24 hours earlier, so hours after 9 PM come from a forecast made slightly after the replay's "now". This changes no replay answer.
 
 ## Built with
 
-React, Vite, TypeScript and Vitest. Forecast by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Fonts: Jersey 15 and Mukta (SIL Open Font License). The pixel scene is original and drawn in code (`src/PixelScene.tsx`).
+React, Vite, TypeScript and Vitest. Forecast and place search by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Roads by [OSRM](https://project-osrm.org/), map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Fonts: Jersey 15 and Mukta (SIL Open Font License). The pixel scene is original and drawn in code (`src/PixelScene.tsx`).
 
 **AI tools used:** Claude (planning, rules, tests, page design and pixel scene). Add any others here.
