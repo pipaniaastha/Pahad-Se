@@ -4,9 +4,13 @@ import { PLACES } from './data/route';
 import { CARS, house, rounded, sprite, tree, windows } from './PixelScene';
 
 export interface Party { kids: boolean; elders: boolean }
-export interface Plan { from: string; to: string; date: string; car: Car; party: Party }
+export interface Plan { from: string; to: string; date: string; car: Car; chains: boolean; party: Party }
 
 interface Props { open: boolean; start: Plan; min: string; max: string; onClose: () => void; onPlan: (p: Plan) => void; onWatch: () => void }
+
+export const CAR_LIST: Car[] = ['small', '4x4', 'bike', 'bus'];
+export const CAR_LABEL: Record<Car, string> = { small: 'Normal car', '4x4': '4x4', bike: 'Bike', bus: 'Tempo or bus' };
+const HINT: Record<Car, string> = { small: 'Swift, Creta', '4x4': 'Thar, Jimny', bike: 'or scooter', bus: 'over 10 seats' };
 
 /** The first thing people see: five easy questions, no map words. */
 export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }: Props) {
@@ -39,12 +43,13 @@ export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }:
           </div>
 
           <fieldset>
-            <legend>Your car</legend>
-            <div className="pair">
-              {([['small', 'Small car', 'like a Swift'], ['4x4', '4x4', 'like a Thar']] as [Car, string, string][]).map(([c, name, hint]) => (
-                <label key={c} className="tile"><input type="radio" name="car" checked={p.car === c} onChange={() => set({ car: c })} /><span><CarPic car={c} /><b>{name}</b><small>{hint}</small></span></label>
+            <legend>How are you going?</legend>
+            <div className="rides">
+              {CAR_LIST.map((c) => (
+                <label key={c} className="tile"><input type="radio" name="car" checked={p.car === c} onChange={() => set({ car: c })} /><span><CarPic car={c} /><b>{CAR_LABEL[c]}</b><small>{HINT[c]}</small></span></label>
               ))}
             </div>
+            <p className="tip">{p.car === 'small' ? <label><input type="checkbox" checked={p.chains} onChange={(e) => set({ chains: e.target.checked })} />We have snow chains</label> : p.car === '4x4' ? 'A big SUV is not always a 4x4. Check yours has 4WD.' : p.car === 'bike' ? 'We’ll say no if snow or ice is likely.' : 'Police often stop these first when it snows.'}</p>
           </fieldset>
 
           <fieldset>
@@ -57,7 +62,7 @@ export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }:
           </fieldset>
 
           <button className="ask">Can we go?</button>
-          <button type="button" className="watch" onClick={onWatch}>Just looking? Watch a real snowy day</button>
+          <button type="button" className="watch" onClick={onWatch}>Wanna have fun in the snow? Take a ride!</button>
         </form>
         <datalist id="places">{PLACES.map((x) => <option key={x} value={x} />)}</datalist>
       </div>
@@ -78,7 +83,7 @@ function useArt(w: number, h: number, paint: (c: CanvasRenderingContext2D, now: 
   return <canvas ref={ref} width={w} height={h} aria-hidden="true" />;
 }
 
-const CarPic = ({ car }: { car: Car }) => useArt(18, 9, (c) => sprite(c, CARS[car], 0, 9 - CARS[car].length));
+export const CarPic = ({ car }: { car: Car }) => useArt(18, 10, (c) => sprite(c, CARS[car], 0, 10 - CARS[car].length));
 
 /** A cabin under the mountains at dusk, with the lights on. */
 const CozyHome = () => useArt(140, 46, (c, now) => {

@@ -6,7 +6,7 @@ import { POINT } from './data/forecast';
 import { findRoute, RouteError, routeForecast, type FoundRoute } from './data/route';
 import { REPLAYS, replayInputs } from './data/replays';
 import { PixelScene } from './PixelScene';
-import { WelcomeCard, type Party, type Plan } from './WelcomeCard';
+import { CAR_LABEL, CAR_LIST, CarPic, WelcomeCard, type Party, type Plan } from './WelcomeCard';
 
 const TITLE: Record<Answer, string> = { DONT_GO: 'Don’t go.', CALL_FIRST: 'Call first.', NO_CONFLICT: 'No conflict found.' };
 const SHORT: Record<Answer, string> = { DONT_GO: 'Blocked', CALL_FIRST: 'Call first', NO_CONFLICT: 'No conflict' };
@@ -30,7 +30,9 @@ export default function App() {
 
   const [found, setFound] = useState<FoundRoute>({ route: MANALI_SISSU, spots: [POINT], km: null });
   const [lost, setLost] = useState<string | null>(null); // why a road could not be found
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(false); // the sky moves only after someone presses play
+  const [pausedAt, setPausedAt] = useState<number | null>(null);
+  const hold = () => { setPlaying(false); setPausedAt(null); }; // rest at the slider's time
   const [asking, setAsking] = useState(true); // the welcome card
   const [party, setParty] = useState<Party>({ kids: false, elders: false });
   const [tried, setTried] = useState({ from: 'Manali', to: 'Sissu' });
@@ -38,15 +40,15 @@ export default function App() {
   const route = replay ? MANALI_SISSU : found.route;
 
   const tomorrow = addDays(nowIST().slice(0, 10), 1);
-  const plan = (next: Route, day = tomorrow, car?: Car) => {
+  const plan = (next: Route, day = tomorrow, car?: Car, chains?: boolean) => {
     const far = next.hours > 4; // too far for a comfortable day trip
-    setTrip((t) => ({ car: car ?? t.car, date: day, returnDate: far ? addDays(day, 1) : day, leaveManali: far ? '07:00' : '09:00', leaveSissu: far ? '10:00' : '14:00', hasRoom: false }));
-    setPlaying(true);
+    setTrip((t) => ({ car: car ?? t.car, date: day, returnDate: far ? addDays(day, 1) : day, leaveManali: far ? '07:00' : '09:00', leaveSissu: far ? '10:00' : '14:00', hasRoom: false, chains: chains ?? t.chains }));
+    hold();
   };
   const choose = (id: string) => {
     asked.current++; setLost(null); setMode(id);
     const r = REPLAYS.find((x) => x.id === id);
-    if (r) { setTrip(r.trip); setPlaying(true); } else plan(found.route);
+    if (r) { setTrip(r.trip); hold(); } else plan(found.route);
   };
   const start = async (p: Plan) => {
     const id = ++asked.current;
@@ -54,7 +56,7 @@ export default function App() {
     setMode('live'); setLost(null); setLoading(true); setLive(null);
     try {
       const f = await findRoute(p.from, p.to);
-      if (id === asked.current) { setFound({ ...f }); plan(f.route, p.date, p.car); }
+      if (id === asked.current) { setFound({ ...f }); plan(f.route, p.date, p.car, p.chains); }
     } catch (e) {
       if (id === asked.current) { setLost(e instanceof RouteError ? e.message : 'The map did not answer. Try again in a minute.'); setLoading(false); }
     }
@@ -104,9 +106,9 @@ export default function App() {
     <>
       <div className={`stage ${r?.answer ?? ''} ${shown >= 16.9 || shown < 6.6 ? 'late' : ''}`}>
         <PixelScene up={r?.up.status ?? 'CALL_FIRST'} back={r?.back.status ?? 'CALL_FIRST'} car={trip.car} tunnel={route.orders !== 'none'}
-          playing={playing} onEnd={() => setPlaying(false)}
+          playing={playing} pausedAt={pausedAt} onEnd={hold}
           leave={toHours(trip.leaveManali || '09:00')} home={hour + nights * 24} snowAt={trip.date ? snowAt : () => 0} onClock={setNow}
-          onCar={() => setTrip((t) => ({ ...t, car: t.car === 'small' ? '4x4' : 'small' }))} />
+          onCar={() => setTrip((t) => ({ ...t, car: CAR_LIST[(CAR_LIST.indexOf(t.car) + 1) % CAR_LIST.length] }))} />
 
         <header>
           <p className="brand">PahadSe</p>
@@ -118,7 +120,7 @@ export default function App() {
         </header>
 
         <p className="clock" ><b>{clock(`${String(Math.floor(shown)).padStart(2, '0')}:${shown % 1 >= 0.5 ? '30' : '00'}`)}</b><span>{falling > 0 ? `snow ${Math.round(falling * 10) / 10} mm/h` : snow.size ? 'no snow' : 'no forecast'}</span>
-          <button onClick={() => setPlaying(!playing)}>{playing ? 'Stop' : 'Play the day'}</button></p>
+          <button onClick={() => { if (playing) { setPausedAt(now); setPlaying(false); } else setPlaying(true); }}>{playing ? 'Stop' : pausedAt !== null ? 'Carry on' : 'Play the day'}</button></p>
 
         <main>
           <h1>{overnight ? 'Will we get home?' : 'Will we get home tonight?'}</h1>
@@ -143,20 +145,20 @@ export default function App() {
 
         <form className="controls" onSubmit={(e) => e.preventDefault()}>
           <div className="cars" role="group" aria-label="Your car">
-            {(['small', '4x4'] as Car[]).map((c) => <button type="button" key={c} aria-pressed={trip.car === c} onClick={() => up({ car: c })}>{c === 'small' ? 'Small car' : '4x4'}</button>)}
+            {CAR_LIST.map((c) => <button type="button" key={c} aria-pressed={trip.car === c} onClick={() => up({ car: c })}><CarPic car={c} />{CAR_LABEL[c]}</button>)}
           </div>
           {mode === 'live' && <label className="day">Going on<input type="date" value={trip.date} onChange={(e) => up({ date: e.target.value, returnDate: overnight && e.target.value ? addDays(e.target.value, 1) : e.target.value })} /></label>}
           <label className="time"><span><span>Leave {route.to.split(',')[0]} at <b>{trip.leaveSissu ? clock(trip.leaveSissu) : '…'}</b></span><span>Snow each hour</span></span>
             <SnowBars at={(h) => (trip.returnDate ? snowAt(h + nights * 24) : 0)} />
-            <input type="range" min={10} max={22} step={0.5} value={hour || 14} aria-valuetext={trip.leaveSissu && clock(trip.leaveSissu)}
-              onChange={(e) => { const v = Number(e.target.value); setPlaying(false); up({ leaveSissu: `${String(Math.floor(v)).padStart(2, '0')}:${v % 1 ? '30' : '00'}` }); }} />
+            <input type="range" onPointerDown={hold} min={10} max={22} step={0.5} value={hour || 14} aria-valuetext={trip.leaveSissu && clock(trip.leaveSissu)}
+              onChange={(e) => { const v = Number(e.target.value); hold(); up({ leaveSissu: `${String(Math.floor(v)).padStart(2, '0')}:${v % 1 ? '30' : '00'}` }); }} />
           </label>
         </form>
       </div>
 
-      <WelcomeCard open={asking} min={nowIST().slice(0, 10)} max={addDays(nowIST().slice(0, 10), 9)} onClose={() => { if (asking) { setAsking(false); setPlaying(true); } }}
-        start={{ ...(lost ? tried : { from: found.route.from, to: found.route.to }), date: mode === 'live' && trip.date ? trip.date : tomorrow, car: trip.car, party }}
-        onPlan={start} onWatch={() => { setAsking(false); choose('dec4'); }} />
+      <WelcomeCard open={asking} min={nowIST().slice(0, 10)} max={addDays(nowIST().slice(0, 10), 9)} onClose={() => setAsking(false)}
+        start={{ ...(lost ? tried : { from: found.route.from, to: found.route.to }), date: mode === 'live' && trip.date ? trip.date : tomorrow, car: trip.car, chains: !!trip.chains, party }}
+        onPlan={start} onWatch={() => { setAsking(false); choose('dec4'); setPlaying(true); }} />
 
       {inputs && !lost && <Details party={party} r={r} trip={trip} inputs={inputs} set={setTrip} note={replay} found={replay ? null : found} route={route} />}
     </>
@@ -187,7 +189,7 @@ function Proof({ r, inputs, route }: { r: Result; inputs: Inputs; route: Route }
 }
 
 // The reason worth showing first, when several apply.
-const FIRST = ['closed', 'car', 'room', 'return', 'early', 'late', 'heavy-back', 'heavy-up', 'news', 'heavy-later', 'stale-forecast', 'no-forecast', 'tunnel-hours', 'orders-unknown'];
+const FIRST = ['closed', 'car', 'room', 'return', 'early', 'late', 'heavy-back', 'heavy-up', 'bike', 'news', 'heavy-later', 'stale-forecast', 'no-forecast', 'tunnel-hours', 'orders-unknown'];
 function mainReason(r: Result) {
   const all = [...r.up.reasons, ...r.back.reasons].filter((x) => x.level === r.answer);
   const rank = (c: string) => (FIRST.includes(c) ? FIRST.indexOf(c) : 99);
@@ -196,6 +198,7 @@ function mainReason(r: Result) {
 
 function change(label: string): ((t: Trip) => Trip) | undefined {
   if (label === 'Go in a 4x4') return (t) => ({ ...t, car: '4x4' });
+  if (label === 'Fit snow chains') return (t) => ({ ...t, chains: true });
   if (label === 'Book a room in Lahaul') return (t) => ({ ...t, hasRoom: true });
   if (label.endsWith(' by 2 PM') && !label.includes(' and ')) return (t) => ({ ...t, leaveSissu: '14:00' });
 }
@@ -220,6 +223,7 @@ function Details({ r, trip, inputs, set, note, found, route, party }: {
         <div className="row">
           <label>Leave {route.from}<input type="time" value={trip.leaveManali} onChange={(e) => up({ leaveManali: e.target.value })} /></label>
           <label className="tick"><input type="checkbox" checked={trip.returnDate !== trip.date} onChange={(e) => trip.date && up({ returnDate: e.target.checked ? addDays(trip.date, 1) : trip.date })} />Back the next day</label>
+          {trip.car === 'small' && <label className="tick"><input type="checkbox" checked={!!trip.chains} onChange={(e) => up({ chains: e.target.checked })} />We have snow chains</label>}
           {tracked && <label className="tick"><input type="checkbox" checked={trip.hasRoom} onChange={(e) => up({ hasRoom: e.target.checked })} />Room booked in Lahaul</label>}
         </div>
       </details>

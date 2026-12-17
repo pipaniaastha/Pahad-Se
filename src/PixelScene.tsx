@@ -11,13 +11,14 @@ interface Props {
   onClock: (hour: number) => void;
   onCar: () => void;
   tunnel: boolean; // draw the Atal Tunnel, or an open mountain road
-  playing: boolean; // false: the clock stays at the time they leave for home
+  playing: boolean; // only true after someone presses play
+  pausedAt: number | null; // where Stop was pressed. null: show the time they leave for home
   onEnd: () => void;
 }
 type Ctx = CanvasRenderingContext2D;
 
 const INK: Record<string, string> = {
-  r: '#d8483e', R: '#a8322f', g: '#3f8f6b', G: '#2b6a50', w: '#d9f0fb', k: '#26283b', h: '#9aa3b5', y: '#ffd866', b: '#6b4a35',
+  r: '#d8483e', R: '#a8322f', g: '#3f8f6b', G: '#2b6a50', w: '#d9f0fb', k: '#26283b', h: '#9aa3b5', y: '#ffd866', b: '#6b4a35', s: '#f3f5fa', o: '#f08c2e',
 };
 export const CARS: Record<Car, string[]> = {
   small: [
@@ -38,6 +39,30 @@ export const CARS: Record<Car, string[]> = {
     'kggggggggggggggggg',
     'kgggggggggggggggyy',
     'kGGkkkGGGGGGkkkGGG',
+    '...khk......khk...',
+    '...kkk......kkk...',
+  ],
+  bike: [
+    '........kkk.......',
+    '........kwwk......',
+    '........kkk.......',
+    '.......RRR........',
+    '......RRRRRk......',
+    '....kkRRR..kk.....',
+    '....rrrrrrrry.....',
+    '...kkkrrrrkkk.....',
+    '...khk....khk.....',
+    '...kkk....kkk.....',
+  ],
+  bus: [
+    '.ssssssssssssssss.',
+    '.swwwswwwswwwswwws',
+    '.swwwswwwswwwswwws',
+    '.swwwswwwswwwswwws',
+    '.sssssssssssssssss',
+    '.oooooooooooooooyy',
+    '.ssssssssssssssssk',
+    '.sskkksssssskkkssk',
     '...khk......khk...',
     '...kkk......kkk...',
   ],
@@ -164,7 +189,8 @@ export function PixelScene(props: Props) {
   const live = useRef(props);
   const play = useRef({ clock: props.leave, hold: 0 });
   live.current = props;
-  useEffect(() => { if (props.playing) play.current = { clock: live.current.leave, hold: 400 }; }, [props.playing, props.leave, props.home]);
+  // Play starts in the morning, or carries on from where Stop was pressed.
+  useEffect(() => { if (props.playing) play.current = { clock: live.current.pausedAt ?? live.current.leave, hold: 400 }; }, [props.playing, props.leave, props.home]);
 
   useEffect(() => {
     const canvas = ref.current!;
@@ -184,7 +210,7 @@ export function PixelScene(props: Props) {
       raf = requestAnimationFrame(draw);
       if (now - last < 50 || !W) return;
       const dt = Math.min(120, now - last); last = now;
-      const { up, back, car, leave, home: goHome, snowAt, onClock, tunnel, playing, onEnd } = live.current;
+      const { up, back, car, leave, home: goHome, snowAt, onClock, tunnel, playing, pausedAt, onEnd } = live.current;
       const rest = still || !playing;
       const { road, x } = layout(W, H); const cw = 18;
       const g1 = x.gate1 - cw - 3; const g2 = x.gate2 + 5;
@@ -194,7 +220,7 @@ export function PixelScene(props: Props) {
       const atG1 = leave + 1.2; const inSissu = Math.min(leave + 2.5, goHome); const atG2 = goHome + 0.3;
       const stuckUp = up === 'DONT_GO'; const stuckBack = back === 'DONT_GO';
       const end = stuckUp ? atG1 + 4 : stuckBack ? Math.max(goHome + 5, Math.ceil(goHome / 24) * 24) : goHome + 2;
-      if (rest) p.clock = goHome;
+      if (rest) p.clock = pausedAt ?? goHome;
       else if (p.hold > 0) p.hold -= dt;
       else {
         const waiting = (stuckUp && p.clock > atG1) || (p.clock > inSissu && p.clock < goHome) || (stuckBack && p.clock > atG2);
@@ -219,7 +245,7 @@ export function PixelScene(props: Props) {
       else if (p.clock < goHome) pos = go(g1, x.sissu, atG1, inSissu);
       else if (p.clock <= atG2 || stuckBack) pos = go(x.sissu, g2, goHome, atG2);
       else pos = go(g2, x.manali, atG2, goHome + 2);
-      if (rest && stuckBack && !stuckUp) pos = g2;
+      if (rest && pausedAt === null && stuckBack && !stuckUp) pos = g2;
       const inside = tunnel && pos + cw / 2 > x.in && pos + cw / 2 < x.out;
 
       const houses = [W * 0.045, W * 0.115, W * 0.885, W * 0.945].map(Math.round);

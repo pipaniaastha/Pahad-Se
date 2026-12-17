@@ -20,6 +20,8 @@ export const LIMITS = {
 /** The one road where every order is tracked. Two hours is our estimate from Manali to the tunnel, and from Sissu home. */
 export const MANALI_SISSU: Route = { from: 'Manali', to: 'Sissu', hours: 2, orders: 'full' };
 
+export const CAR_NAME: Record<Car, string> = { small: 'normal car', '4x4': '4x4', bike: 'bike', bus: 'tempo or bus' };
+
 const RANK: Record<Answer, number> = { NO_CONFLICT: 0, CALL_FIRST: 1, DONT_GO: 2 };
 const worst = (list: Answer[]): Answer =>
   list.reduce<Answer>((a, b) => (RANK[b] > RANK[a] ? b : a), 'NO_CONFLICT');
@@ -76,7 +78,7 @@ export function activeOrders(orders: Order[], now: string, date: string): Order[
 function describe(o: Order): string {
   const by = o.sourceKind === 'news' ? `reported by ${o.sourceName}` : o.sourceName;
   const rule =
-    o.access === 'closed' ? 'closed to tourist vehicles' : o.access === '4x4' ? 'only 4x4s allowed' : 'all cars allowed';
+    o.access === 'closed' ? 'closed to tourist vehicles' : o.access === '4x4' ? 'only 4x4s allowed' : o.access === '4x4-or-chains' ? 'only 4x4s or cars with snow chains allowed' : 'all cars allowed';
   const extra = [
     o.openFrom && o.openUntil && `tunnel entry ${clock(o.openFrom)} to ${clock(o.openUntil)}`,
     o.leaveSissuBefore && `leave Sissu before ${clock(o.leaveSissuBefore)}`,
@@ -138,7 +140,10 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
         say('closed', 'DONT_GO', `${o.office}: the tunnel road is closed to tourist vehicles.`);
         continue;
       }
-      if (o.access === '4x4' && trip.car === 'small') say('car', 'DONT_GO', `${o.office}: only 4x4s are allowed. Yours is a small car.`);
+      if (o.access === '4x4' && trip.car !== '4x4')
+        say('car', 'DONT_GO', `${o.office}: only 4x4s are allowed. ${trip.car === 'small' && trip.chains ? 'Snow chains do not change this.' : `Yours is a ${CAR_NAME[trip.car]}.`}`);
+      if (o.access === '4x4-or-chains' && trip.car !== '4x4' && !(trip.car === 'small' && trip.chains))
+        say('car', 'DONT_GO', `${o.office}: only 4x4s or cars with snow chains are allowed.`);
       if (gate === 'up' && o.roomNeeded && !trip.hasRoom) say('room', 'DONT_GO', `${o.office}: you need a confirmed room booking in Lahaul.`);
       if (!full) {
         // We do not know when this car reaches the tunnel, so show the hours instead of judging them.
@@ -176,7 +181,7 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
       snowBoth('up', 'heavy-arrival-day', 'CALL_FIRST', `Heavy snow is forecast later on the day you drive up (${upDay.total} mm).`);
   }
   if (backDay.complete && window.complete) {
-    const label = `by ${clock(homeBy)}${homeBy.slice(0, 10) === trip.returnDate ? '' : ' the next day'}`;
+    const label = homeBy === `${addDays(trip.returnDate, 1)}T00:00` ? 'by midnight' : `by ${clock(homeBy)}${homeBy.slice(0, 10) === trip.returnDate ? '' : ' the next day'}`;
     if (window.mm >= LIMITS.heavyMm) snowBoth('back', 'heavy-back', 'DONT_GO', `Heavy snow is forecast ${label}, too close to your drive home (${window.mm} mm).`);
     else if (backDay.total >= LIMITS.heavyMm) snowBoth('back', 'heavy-later', 'CALL_FIRST', `Heavy snow is forecast later that day (${backDay.total} mm by midnight). Do not stay late.`);
     else if (isLight(window)) snowBoth('back', 'light-back', 'CALL_FIRST', `Some snow is forecast ${label} (${window.mm} mm).`);
@@ -189,8 +194,15 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
     else if (past.some((d) => !d.complete)) snow(gate, 'past-unknown', 'CALL_FIRST', 'We do not have snow data for all of the past 3 days, so there may be ice.');
   }
 
+  // Our own rule: two wheels and snow or ice do not mix.
+  if (trip.car === 'bike')
+    for (const g of ['up', 'back'] as Gate[])
+      if (reasons.some((x) => x.gate === g && x.kind === 'snow' && !x.code.endsWith('forecast') && x.code !== 'past-unknown')) snowBoth(g, 'bike', 'DONT_GO', 'Snow or ice is likely. Do not ride a bike on this road.');
+
   const anySnow = [upDay, backDay].some((d) => d.total > 0);
   if (anySnow) advice.push(full ? 'Snow is in the forecast, so cars may be held at Solang on the way up or at Sissu on the way back.' : 'Snow is in the forecast, so police may stop cars on this road.');
+
+  if (trip.car === 'bus' && anySnow) advice.push('Police often stop tempos and buses first when it snows. Ask before you book one.');
 
   // 3. News
   for (const n of input.news) {
@@ -234,7 +246,7 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
     back,
     officials: inForce.length ? inForce.map(describe) : [route.orders === 'none' ? 'Not checked. We do not track orders for this road yet.' : 'No restriction found in the sources we checked.'],
     snowWarning: snowLines.length
-      ? snowLines.join(' ')
+      ? [...new Set(snowLines)].join(' ')
       : complete ? 'No heavy or light snow warning for your timings.' : 'Forecast missing for this trip.',
     advice,
   };
@@ -247,7 +259,8 @@ export function whatWouldChange(trip: Trip, input: Inputs, route: Route = MANALI
 
   const single: { label: string; trip: Trip }[] = [];
   const with4x4: Car = '4x4';
-  if (trip.car === 'small') single.push({ label: 'Go in a 4x4', trip: { ...trip, car: with4x4 } });
+  if (trip.car !== '4x4') single.push({ label: 'Go in a 4x4', trip: { ...trip, car: with4x4 } });
+  if (trip.car === 'small' && !trip.chains) single.push({ label: 'Fit snow chains', trip: { ...trip, chains: true } });
   if (trip.leaveSissu > '14:00') single.push({ label: `Leave ${route.to} by 2 PM`, trip: { ...trip, leaveSissu: '14:00' } });
   if (!trip.hasRoom && route.orders !== 'none') single.push({ label: 'Book a room in Lahaul', trip: { ...trip, hasRoom: true } });
   const opens = activeOrders(input.orders, input.now, trip.date).map((o) => o.openFrom).filter((x): x is string => !!x).sort().pop();

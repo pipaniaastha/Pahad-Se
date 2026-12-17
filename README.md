@@ -24,6 +24,14 @@ Fixed rules decide. They are in `src/engine/rules.ts`, with tests beside them. N
 - The December orders come from news reports, and the page says so.
 - The replays use day-ahead forecasts and only the orders published by that moment.
 
+## Vehicles
+
+Police orders depend on the type of vehicle, not its size, so there are four choices: normal car (with or without snow chains), 4x4, bike, and tempo or bus.
+
+- "Only 4x4s" stops everything else, even a car with chains.
+- "4x4s or chains" lets a car with chains through.
+- **Our own rule:** if snow or ice is likely, a bike always gets "Don't go".
+
 ## Known limits
 
 - For Manali to Sissu, it checks snow at one point near the tunnel. On other roads, it checks 5 to 15 points and counts the snowiest one each hour.
