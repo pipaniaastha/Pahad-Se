@@ -38,9 +38,14 @@ header { z-index: 1; }
 .clock { position: absolute; right: clamp(1.1rem, 5vw, 5rem); top: 5.2rem; text-align: right; line-height: 1.2; z-index: 2; pointer-events: none; }
 .clock b { display: block; font: 400 2.4rem/1 'Jersey 15', Mukta, sans-serif; }
 .late .clock { color: #fff; }
-.proof { width: fit-content; max-width: 17.5rem; margin: 1.1rem 0 0; padding: .55rem .9rem .6rem; background: var(--cream); line-height: 1.4; pointer-events: auto; box-shadow: 0 5px 0 #0000002e; position: relative; }
-.proof::before { content: ''; position: absolute; top: -18px; left: 18px; width: 5px; height: 18px; background: var(--wood-dark); box-shadow: 40px 0 var(--wood-dark); }
-.proof a { font-weight: 600; } .proof span { display: block; color: #5b5d70; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; margin-top: .9rem; } .acts .fix { margin-top: 0; }
+.who-said { min-height: 44px; padding: 0 .2rem; border: 0; background: none; color: var(--cream); text-decoration: underline; text-underline-offset: 4px; }
+.who-said:hover { color: #fff; }
+.note { position: absolute; z-index: 4; left: calc(100% + 1.4rem); top: 0; width: 17rem; padding: .8rem 1rem .9rem; background: var(--cream); color: var(--ink); line-height: 1.4; box-shadow: 0 5px 0 #0000002e; border: 4px solid var(--wood-dark); }
+.board .note p { margin: 0; font-size: 1.05rem; } .note a { font-weight: 600; }
+.shut { position: absolute; top: 0; right: 0; width: 44px; height: 44px; border: 0; background: none; font-size: 1.7rem; line-height: 1; } .shut:hover { background: #f1dfb9; }
+.crowd { display: block; width: fit-content; margin: .35rem 0 0 auto; padding: .15rem .6rem; background: #fff; color: var(--ink); text-decoration: none; pointer-events: auto; font-weight: 600; }
+.crowd.busy { background: var(--amber); } .crowd.very { background: #d8483e; color: #fff; }
 .bars { display: grid; grid-template-columns: repeat(12, 1fr); align-items: end; gap: 3px; height: 34px; margin: 0 15px -14px; }
 .bars i { background: #5b97d0; }
 .late .bars i { background: #eef4ff; }
@@ -145,24 +150,34 @@ input[type='range']::-moz-range-track { height: 10px; background: linear-gradien
 input[type='range']::-webkit-slider-thumb { appearance: none; width: 30px; height: 30px; margin-top: -10px; border: 5px solid var(--ink); background: var(--amber); }
 input[type='range']::-moz-range-thumb { width: 20px; height: 20px; border: 5px solid var(--ink); border-radius: 0; background: var(--amber); }
 
-.below { max-width: 62rem; margin: 0 auto; padding: 1rem 1.25rem 3.5rem; }
-summary { cursor: pointer; padding: .9rem 0; font-size: 1.75rem; border-top: 5px solid var(--ice); }
-summary:hover { color: var(--link); }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.25rem 2.5rem; padding: .3rem 0 1.6rem; overflow-wrap: anywhere; }
-h3 { font-size: 1.5rem; margin-bottom: .3rem; }
-ul { padding-left: 1.1em; }
-.calls a { font-weight: 600; }
-.row { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem 2.5rem; padding: .3rem 0 1.6rem; }
-.row label { display: grid; } .row .tick { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
-.tick input { width: 24px; height: 24px; accent-color: var(--ink); }
-.promise { border-top: 5px solid var(--ice); padding-top: 1rem; }
+/* Below the picture: calm, plain boxes. Only the small icons stay pixelated. */
+html { scroll-behavior: smooth; }
+.below { background: #f3f7fa; padding: 2.5rem clamp(1.1rem, 5vw, 5rem) 3.5rem; }
+.below h2 { color: var(--ink); text-shadow: none; font: 600 1.9rem/1.2 Mukta, sans-serif; max-width: 75rem; margin: 0 auto 1.2rem; }
+.boxes { max-width: 75rem; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 1rem; }
+.box { flex: 1 1 15.5rem; min-width: 0; background: #fff; border: 1px solid #d5e0e9; border-radius: 10px; padding: 1.1rem 1.25rem 1.2rem; overflow-wrap: anywhere; scroll-margin-top: 1rem; }
+.box.wide { flex-basis: 100%; }
+.when { display: flex; align-items: center; gap: .6rem; margin-top: .8rem; } .when input { min-height: 44px; padding: 0 .6rem; border: 1px solid #8aa0b4; border-radius: 6px; font: inherit; }
+.box h3 { font: 600 1.15rem/1.25 Mukta, sans-serif; letter-spacing: 0; display: flex; align-items: center; gap: .65rem; margin-bottom: .6rem; }
+.icon { width: 36px; height: 36px; image-rendering: pixelated; flex: none; }
+.box p + p, .box ul + p, .box p + ul { margin-top: .5rem; } .box ul { padding-left: 1.1em; } .box li + li { margin-top: .3rem; }
+.box > p { max-width: 70ch; } .soft { color: #55586b; }
+.tick { display: flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; } .tick input { width: 22px; height: 22px; accent-color: var(--ink); }
+.box .days10 { list-style: none; padding: 0; margin: .9rem 0; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .4rem; } .box .days10 li { margin: 0; }
+.days10 button { width: 100%; display: grid; justify-items: center; align-content: end; gap: .1rem; min-height: 92px; padding: .4rem .2rem; border: 2px solid transparent; border-radius: 8px; background: #e6f1f9; line-height: 1.2; }
+.days10 button.busy { background: #ffe8b5; } .days10 button.very { background: #f8cdc7; }
+.days10 button:hover:enabled { border-color: #8aa0b4; } .days10 button[aria-pressed='true'] { border-color: var(--ink); } .days10 button:disabled { cursor: default; opacity: .55; }
+.days10 i { display: flex; } .days10 .icon { width: 24px; height: 24px; } .days10 .icon + .icon { margin-left: -9px; } .days10 span { font-size: .95rem; }
+.plain { border: 0; border-radius: 6px; background: var(--ink); color: #fff; min-height: 44px; padding: 0 1rem; font-weight: 600; margin-right: .4rem; } .plain:hover { background: #3b3f58; }
 
-/* Short laptop screens: the note hangs beside the board instead of below it. */
+@media (max-width: 700px) {
+  .box { flex-basis: 100%; } .box .days10 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .note { left: 0; right: 0; top: 0; width: auto; min-height: 100%; } .crowd { display: none; }
+}
 @media (max-height: 820px) and (min-width: 701px) {
   .stage { height: max(100svh, 620px); }
   main { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 1.6rem; } h1 { width: 100%; margin: .6rem 0 1.2rem; font-size: 2.1rem; }
   h2 { font-size: 3.3rem; } .board { width: 23rem; padding: 1rem 1.2rem 1.1rem; } .board p { font-size: 1.1rem; } .fix { margin-top: .6rem; min-height: 44px; }
-  .proof { margin: .4rem 0 0; } .proof::before { display: none; }
   .stage > .sign { bottom: 16%; font-size: 1.15rem; padding: .25rem .7rem .35rem; } .sign b { font-size: 1.5rem; }
   .controls { bottom: 1%; } .bars { height: 26px; margin-bottom: -12px; } .time > span:first-child { line-height: 1.2; }
 }
@@ -171,7 +186,7 @@ ul { padding-left: 1.1em; }
   .stage { height: max(100svh, 900px); }
   .stage > .town, .clock span { display: none; } .where { order: 3; width: 100%; justify-content: space-between; font-size: 1.45rem; }
   .clock button { display: inline-block; margin: 0 0 0 .5rem; min-height: 40px; font-size: 1.15rem; }
-  .clock { top: .95rem; } .clock b { display: inline; font-size: 1.6rem; margin-right: .5rem; } .proof { padding: .4rem .8rem; font-size: 1rem; margin-top: .9rem; } .bars { height: 22px; margin-bottom: -9px; }
+  .clock { top: .95rem; } .clock b { display: inline; font-size: 1.6rem; margin-right: .5rem; } .bars { height: 22px; margin-bottom: -9px; }
   .brand { font-size: 2.1rem; } nav { margin-left: -.6rem; gap: 0; font-size: 1.35rem; } nav button { padding: .3rem .6rem; }
   h1 { margin: .5rem 0 1.1rem; font-size: clamp(1.6rem, 8vw, 2rem); } h2 { font-size: 3.2rem; }
   .stage > .sign { bottom: 20.5%; font-size: 1.15rem; padding: .25rem .5rem .35rem; } .sign b { font-size: 1.5rem; }

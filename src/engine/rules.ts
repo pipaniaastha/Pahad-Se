@@ -95,12 +95,6 @@ export function newsEffect(n: NewsReport, now: string, tripDate: string): 'ignor
   return tripDate === now.slice(0, 10) ? 'warn' : 'watch';
 }
 
-export const isRushDay = (date: string) => {
-  const day = new Date(ms(date)).getUTCDay();
-  const md = date.slice(5);
-  return day === 0 || day === 6 || md >= '12-23' || md === '01-01';
-};
-
 // ---------- the trip form ----------
 export function tripProblem(t: Trip, now: string, route: Route = MANALI_SISSU): string | null {
   if (!t.date || !t.leaveManali || !t.leaveSissu || !t.returnDate) return 'Fill in the date and both times.';
@@ -235,7 +229,6 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
   const arrive = trip.oneWay ? atTunnel : addHours(`${trip.returnDate}T${trip.leaveSissu}`, route.hours);
   if (arrive.slice(11) >= '17:30' || arrive.slice(11) < '07:00') advice.push(`You would still be driving after dark, around ${clock(arrive)}. Wet roads can freeze then.`);
   if (overnight && !trip.hasRoom && !trip.oneWay) advice.push(`You are staying the night, so book a room in ${route.to} before you leave.`);
-  if (isRushDay(trip.date)) advice.push('Rush day: long jams are common on weekends and around Christmas. Start early or choose a quieter day.');
 
   const gate = (g: Gate): GateResult => {
     const mine = reasons.filter((r) => r.gate === g && !(g === 'back' && trip.oneWay)).sort((a, b) => RANK[b.level] - RANK[a.level]);

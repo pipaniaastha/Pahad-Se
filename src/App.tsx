@@ -1,10 +1,12 @@
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, clock, evaluate, LIMITS, MANALI_SISSU, tripProblem, whatWouldChange } from './engine/rules';
 import type { Answer, Gate, GateResult, Inputs, Result, Route, Trip } from './engine/types';
 import { ORDERS, ORDERS_CHECKED_AT } from './data/orders';
 import { POINT } from './data/forecast';
 import { findRoute, RouteError, routeForecast, type FoundRoute } from './data/route';
 import { REPLAYS, replayInputs } from './data/replays';
+import { pastCount, quieterDay, rush, USUAL, type RushLevel } from './engine/rush';
+import { Icon, type IconName } from './Icon';
 import { PixelScene } from './PixelScene';
 import { CAR_LABEL, CAR_LIST, CarPic, dayName, firstPlan, WelcomeCard, type Party, type Plan } from './WelcomeCard';
 
@@ -122,6 +124,7 @@ export default function App() {
         </header>
 
         <p className="clock" ><b>{clock(`${String(Math.floor(shown)).padStart(2, '0')}:${shown % 1 >= 0.5 ? '30' : '00'}`)}</b><span>{falling > 0 ? `snow ${Math.round(falling * 10) / 10} mm/h` : snow.size ? 'no snow' : 'no forecast'}</span>
+          {r && inputs && <a className={`crowd ${rush(trip.date, inputs.forecast).level}`} href="#rush">{RUSH[rush(trip.date, inputs.forecast).level]} day</a>}
           <button onClick={() => { if (playing) { setPausedAt(now); setPlaying(false); } else setPlaying(true); }}>{playing ? 'Stop' : pausedAt !== null ? 'Carry on' : 'Play the day'}</button></p>
 
         <main>
@@ -132,14 +135,13 @@ export default function App() {
                 <h2>{TITLE[r.answer]}</h2>
                 <p>{mainReason(r)?.text ?? 'Nothing in our sources goes against this trip.'}</p>
                 {r.answer !== 'DONT_GO' && (party.kids || party.elders) && <p className="care">{party.kids ? 'With kids: pack snacks, milk and dry clothes.' : 'With grandparents: carry medicines for two days.'}</p>}
-                {fix && <button className="fix" onClick={() => setTrip(fix(trip))}>Try: {changes[0].label[0].toLowerCase() + changes[0].label.slice(1)}</button>}
+                <div className="acts">{fix && <button className="fix" onClick={() => setTrip(fix(trip))}>Try: {changes[0].label[0].toLowerCase() + changes[0].label.slice(1)}</button>}
                 {!fix && r.answer !== 'NO_CONFLICT' && (route.orders === 'none'
                   ? <a className="fix" href={policeSearch(route)} target="_blank" rel="noreferrer">Find the police number</a>
-                  : <a className="fix" href="tel:01902225630">Call 01902-225630</a>)}
+                  : <a className="fix" href="tel:01902225630">Call 01902-225630</a>)}<Proof key={`${mode}${r.answer}${mainReason(r)?.code}`} r={r} inputs={inputs!} route={route} /></div>
               </>
             )}
           </div>
-          {r && inputs && <Proof r={r} inputs={inputs} route={route} />}
         </main>
 
         {r && <><GateSign gate="up" g={r.up} />{!oneWay && <GateSign gate="back" g={r.back} />}</>}
@@ -175,18 +177,25 @@ function SnowBars({ at, from }: { at: (hour: number) => number; from: number }) 
   return <span className="bars" style={{ gridTemplateColumns: `repeat(${hours.length}, 1fr)` }} role="img" aria-label={hours.some((m) => m > 0) ? 'Snow forecast for each hour' : 'No snow forecast'}>{hours.map((m, i) => <i key={i} style={{ height: m > 0 ? `${Math.min(100, 14 + m * 15)}%` : '0' }} />)}</span>;
 }
 
-/** A small note under the board: who said it, when, and the link. */
+/** Who said it, when, and the link. It stays out of the picture until someone asks. */
 function Proof({ r, inputs, route }: { r: Result; inputs: Inputs; route: Route }) {
+  const [open, setOpen] = useState(false);
   const top = mainReason(r);
   const order = top?.kind === 'order' ? inputs.orders.find((o) => o.url === top.source?.url) : undefined;
-  if (order) return (
-    <p className="proof"><b>{order.sourceKind === 'news' ? 'News report' : 'Government notice'}</b> {niceDate(order.issuedAt)}<br />
-      <a href={order.url} target="_blank" rel="noreferrer">Read it on {order.sourceName}</a>{order.sourceKind === 'news' && <span>Not the original order</span>}</p>
-  );
-  if (top?.kind === 'news' && top.source) return <p className="proof"><b>News report</b><br /><a href={top.source.url} target="_blank" rel="noreferrer">Read it on {top.source.name}</a></p>;
+  const news = top?.kind === 'news' ? top.source : undefined;
   return (
-    <p className="proof"><b>{top?.kind === 'snow' ? 'Our snow warning' : 'What we checked'}</b> {stamp(inputs.forecastCheckedAt)}<br />
-      <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Forecast by Open-Meteo</a><span>{route.orders === 'none' ? 'Road orders not checked' : top?.kind === 'snow' ? 'Not a police order' : 'No order found'}</span></p>
+    <div className="proof" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+      <button className="who-said" aria-expanded={open} onClick={() => setOpen(!open)}>Who says?</button>
+      {open && (
+        <div className="note">
+          <button className="shut" aria-label="Close" onClick={() => setOpen(false)}>×</button>
+          <b>{order ? (order.sourceKind === 'news' ? 'News report' : 'Government notice') : news ? 'News report' : top?.kind === 'snow' ? 'Our snow warning' : 'What we checked'}</b>
+          <p>{order ? niceDate(order.issuedAt) : stamp(inputs.forecastCheckedAt)}</p>
+          <p><a href={order?.url ?? news?.url ?? 'https://open-meteo.com/'} target="_blank" rel="noreferrer">{order ? `Read it on ${order.sourceName}` : news ? `Read it on ${news.name}` : 'Forecast by Open-Meteo'}</a></p>
+          <p>{order ? (order.sourceKind === 'news' ? 'This is not the original order.' : '') : news ? '' : route.orders === 'none' ? 'Road orders are not checked here.' : top?.kind === 'snow' ? 'This is not a police order.' : 'No order was found.'}</p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -211,60 +220,91 @@ function GateSign({ gate, g }: { gate: Gate; g: GateResult }) {
   return <p className={`sign ${gate} ${g.status}`}>{gate === 'up' ? 'Way up' : 'Way back'}<b>{SHORT[g.status]}</b></p>;
 }
 
+function Box({ icon, title, wide, children }: { icon: IconName; title: string; wide?: boolean; children: ReactNode }) {
+  return <section className={wide ? 'box wide' : 'box'} id={icon === 'rush' ? 'rush' : undefined}><h3><Icon name={icon} />{title}</h3>{children}</section>;
+}
+
+const RUSH: Record<RushLevel, string> = { quiet: 'Quieter', busy: 'Busy', very: 'Very busy' };
+const placeFor = (route: Route) => (route.orders !== 'none' ? 'tunnel' as const : /shimla|kufri|narkanda/i.test(`${route.from} ${route.to}`) ? 'shimla' as const : null);
+
+function RushBox({ trip, inputs, route, live, set }: { trip: Trip; inputs: Inputs; route: Route; live: boolean; set: (t: Trip) => void }) {
+  const it = rush(trip.date, inputs.forecast);
+  const today = inputs.now.slice(0, 10);
+  const days = live ? Array.from({ length: 10 }, (_, i) => addDays(today, i)) : [];
+  const nights = Math.round((Date.parse(trip.returnDate) - Date.parse(trip.date)) / 86_400_000);
+  const go = (d: string) => set({ ...trip, date: d, returnDate: addDays(d, nights) });
+  const open = (d: string) => d > today && addDays(d, nights) <= addDays(today, 9); // both days must be in the forecast
+  const better = live ? quieterDay(trip.date, days.filter(open), inputs.forecast) : null;
+  const past = pastCount(placeFor(route), trip.date, inputs.now);
+  return (
+    <Box icon="rush" title={`Rush on ${niceDate(trip.date)}: ${RUSH[it.level]}`} wide>
+      <p>{it.why.length ? `Because of ${it.why.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'A normal weekday with no fresh snow.'}{it.level === 'very' ? ' Long jams are likely. Start early and carry food and water.' : ''}</p>
+      {days.length > 0 && (
+        <ul className="days10">
+          {days.map((d) => { const x = rush(d, inputs.forecast); return (
+            <li key={d}><button className={x.level} aria-pressed={d === trip.date} disabled={!open(d)} onClick={() => go(d)} aria-label={`${niceDate(d)}, ${RUSH[x.level]}`}>
+              <i>{Array.from({ length: { quiet: 1, busy: 2, very: 3 }[x.level] }, (_, n) => <Icon key={n} name="car" />)}</i><b>{niceDate(d).split(', ')[0]}</b><span>{niceDate(d).split(', ')[1]}</span></button></li>
+          ); })}
+        </ul>
+      )}
+      {better && <p><button className="plain" onClick={() => go(better)}>Try {niceDate(better)} instead</button> It looks {rush(better, inputs.forecast).level === 'quiet' ? 'quieter' : 'less crowded'}.</p>}
+      {past && <p><b>Real count:</b> {past.text} (<a href={past.url} target="_blank" rel="noreferrer">{past.source}</a>).{past.place === 'tunnel' && <> {USUAL.text} (<a href={USUAL.url} target="_blank" rel="noreferrer">{USUAL.source}</a>).</>}</p>}
+      <p className="soft">This is an estimate from the calendar and the snow forecast{past ? '' : '. We have no past vehicle counts for this road and time of year'}. It is not live traffic, and it does not change the answer above.</p>
+    </Box>
+  );
+}
+
 function Details({ r, trip, inputs, set, note, found, route, party }: {
   party: Party;
   r: Result | null; trip: Trip; inputs: Inputs; set: (t: Trip) => void; note?: { now: string; note: string }; found: FoundRoute | null; route: Route;
 }) {
+  if (!r) return null;
   const tracked = route.orders !== 'none';
   const up = (o: Partial<Trip>) => set({ ...trip, ...o });
-  const sources = r ? [...new Map([...r.up.reasons, ...r.back.reasons].flatMap((x) => (x.source ? [[x.source.url, x.source] as const] : []))).values()] : [];
+  const sources = [...new Map([...r.up.reasons, ...r.back.reasons].flatMap((x) => (x.source ? [[x.source.url, x.source] as const] : []))).values()];
+  const gate = (g: Gate) => (
+    <Box icon={g} title={`${g === 'up' ? 'Way up' : 'Way back'}: ${SHORT[r[g].status]}`}>
+      {r[g].reasons.length ? <ul>{r[g].reasons.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul> : <p>We found nothing against this part.</p>}
+      {g === 'up' && <label className="when">Leave {route.from} at <input type="time" value={trip.leaveManali} onChange={(e) => e.target.value && up({ leaveManali: e.target.value })} /></label>}
+    </Box>
+  );
   return (
     <div className="below">
-      <details>
-        <summary>Change more</summary>
-        <div className="row">
-          <label>Leave {route.from}<input type="time" value={trip.leaveManali} onChange={(e) => up({ leaveManali: e.target.value })} /></label>
+      <h2>Your trip, in detail</h2>
+      <div className="boxes">
+        {gate('up')}
+        {!trip.oneWay && gate('back')}
+        <Box icon="police" title="What officials allow">
+          {r.officials.map((o) => <p key={o}>{o}</p>)}
           {trip.car === 'small' && <label className="tick"><input type="checkbox" checked={!!trip.chains} onChange={(e) => up({ chains: e.target.checked })} />We have snow chains</label>}
           {tracked && <label className="tick"><input type="checkbox" checked={trip.hasRoom} onChange={(e) => up({ hasRoom: e.target.checked })} />Room booked in Lahaul</label>}
-        </div>
-      </details>
-      {r && <>
-        <details>
-          <summary>Why this answer?</summary>
-          <div className="cols">
-            {(['up', 'back'] as Gate[]).map((g) => (
-              <section key={g}><h3>{g === 'up' ? 'Way up' : 'Way back'}</h3>{r[g].reasons.length ? <ul>{r[g].reasons.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul> : <p>Nothing found.</p>}</section>
-            ))}
-            <section><h3>What officials allow</h3>{r.officials.map((o) => <p key={o}>{o}</p>)}</section>
-            <section><h3>Our snow warning</h3><p>{r.snowWarning} This is ours, not a police order.</p></section>
-          </div>
-        </details>
-        <details>
-          <summary>Who to call and what to pack</summary>
-          <div className="cols">
-            <section className="calls"><h3>Call</h3>
-              {/* TODO: ring both numbers before making the site public. */}
-              {tracked ? <><p><a href="tel:01902225630">01902-225630</a> Kullu emergency centre</p>
-              <p><a href="tel:8988092298">89880-92298</a> Lahaul-Spiti police</p></> : <p><a href={policeSearch(route)} target="_blank" rel="noreferrer">Find the police number for {route.to}</a></p>}
-              <p><a href="tel:112">112</a> Emergency</p>
-            </section>
-            <section><h3>Pack</h3><p>Food, water, warm clothes, medicines and a charged phone. Have a confirmed room too, in case you are held at {route.to}.</p>{party.kids && <p>For kids: snacks, milk or formula, dry socks and gloves, a blanket, and any medicine they take.</p>}{party.elders && <p>For grandparents: medicines for two days, warm layers and a blanket.</p>}</section>
-            <section><h3>If snow starts up there</h3><p>Stay sheltered. Call the police before moving.</p></section>
-            {r.advice.length > 0 && <section><h3>Good to know</h3>{r.advice.map((a) => <p key={a}>{a}</p>)}</section>}
-          </div>
-        </details>
-        <details>
-          <summary>Sources</summary>
-          <div className="cols">
-            <section>{sources.map((x) => <p key={x.url}>{x.kind === 'news' ? 'News report' : 'Official order'}: <a href={x.url}>{x.name}</a></p>)}
-              <p>{tracked ? `Orders checked ${stamp(inputs.ordersCheckedAt)}.` : 'Road orders are not tracked here yet.'}</p><p>Forecast checked {stamp(inputs.forecastCheckedAt)}, from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0).</p></section>
-<section><p>{found?.km ? <>Snow is checked at {found.spots.length} points along {found.km} km of road. The snowiest point counts each hour. We allow {route.hours} hours each way. Road from <a href="https://project-osrm.org/">OSRM</a>, place search by <a href="https://photon.komoot.io/">Photon</a>, map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</>
-              : <>Snow is checked at one point near the tunnel ({POINT.lat}° N, {POINT.lon}° E, 3,060 m).</>} The snow limits are ours, not official.</p></section>
-            {note && <section><p><b>Replay.</b> The app knows only what was published by {stamp(note.now)}. {note.note}</p></section>}
-          </div>
-        </details>
-      </>}
-      <p className="promise">{note ? `Replay of ${niceDate(trip.date)}, checked the evening before. ` : ''}An answer here is not a promise about the road.</p>
+        </Box>
+        <RushBox trip={trip} inputs={inputs} route={route} live={!note} set={set} />
+        <Box icon="snow" title="Our snow warning"><p>{r.snowWarning}</p><p className="soft">This is ours, not a police order.</p></Box>
+        <Box icon="phone" title="Who to call">
+          {/* TODO: ring both numbers before making the site public. */}
+          {tracked ? <><p><a href="tel:01902225630">01902-225630</a><br />Kullu emergency centre</p><p><a href="tel:8988092298">89880-92298</a><br />Lahaul-Spiti police</p></>
+            : <p><a href={policeSearch(route)} target="_blank" rel="noreferrer">Find the police number for {route.to}</a></p>}
+          <p><a href="tel:112">112</a><br />Emergency</p>
+        </Box>
+        <Box icon="pack" title="What to pack">
+          <p>Food, water, warm clothes, medicines and a charged phone.{!trip.oneWay && ` Have a room in mind too, in case you are held at ${route.to}.`}</p>
+          {party.kids && <p><b>For kids:</b> snacks, milk or formula, dry socks and gloves, a blanket, and any medicine they take.</p>}
+          {party.elders && <p><b>For grandparents:</b> medicines for two days, warm layers and a blanket.</p>}
+        </Box>
+        <Box icon="lamp" title="Good to know">
+          {r.advice.map((a) => <p key={a}>{a}</p>)}
+          <p>If snow starts while you are up there, stay sheltered and call the police before moving.</p>
+        </Box>
+        <Box icon="paper" title="Where this comes from" wide>
+          {sources.map((x) => <p key={x.url}>{x.kind === 'news' ? 'News report' : 'Official order'}: <a href={x.url}>{x.name}</a></p>)}
+          <p>{tracked ? `Orders checked ${stamp(inputs.ordersCheckedAt)}.` : 'Road orders are not tracked here yet.'} Forecast checked {stamp(inputs.forecastCheckedAt)}, from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0).</p>
+          <p>{found?.km ? <>Snow is checked at {found.spots.length} points along {found.km} km of road. The snowiest point counts each hour. We allow {route.hours} hours each way. Road from <a href="https://project-osrm.org/">OSRM</a>, place search by <a href="https://photon.komoot.io/">Photon</a>, map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</>
+            : <>Snow is checked at one point near the tunnel ({POINT.lat}° N, {POINT.lon}° E, 3,060 m).</>} The snow limits are ours, not official.</p>
+          {note && <p><b>Replay:</b> the app knows only what was published by {stamp(note.now)}. {note.note}</p>}
+          <p><b>An answer here is not a promise about the road.</b></p>
+        </Box>
+      </div>
     </div>
   );
 }

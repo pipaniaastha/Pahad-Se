@@ -39,6 +39,14 @@ Police orders depend on the type of vehicle, not its size, so there are four cho
 - "4x4s or chains" lets a car with chains through.
 - **Our own rule:** if snow or ice is likely, a bike always gets "Don't go".
 
+## Rush estimate
+
+`src/engine/rush.ts` gives each day a level: quieter, busy or very busy. It uses the calendar and the snow forecast.
+
+- It is an estimate, not live traffic, and it never changes the answer.
+- The rules were set using reported busy days, so they fit those days. They have not been tested on new ones.
+- Every vehicle count shown on the page has a link to its source.
+
 ## Known limits
 
 - For Manali to Sissu, it checks snow at one point near the tunnel. On other roads, it checks 5 to 15 points and counts the snowiest one each hour.
