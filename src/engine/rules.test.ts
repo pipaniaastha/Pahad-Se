@@ -140,3 +140,21 @@ describe('extra checks', () => {
     }
   });
 });
+
+describe('an order with no end date', () => {
+  const small = (date: string) => evaluate(trip({ car: 'small', date }), inputs({ orders: [order({ ends: null, issuedAt: '2026-12-12T10:00', starts: '2026-12-12' })] }));
+  it('is a firm no for three days', () => expect(small('2026-12-15').answer).toBe('DONT_GO'));
+  it('after that, asks people to call instead', () => {
+    const r = small('2026-12-16');
+    expect(r.answer).toBe('CALL_FIRST');
+    expect(r.up.reasons.map((x) => x.text)).toContain('On 12 Dec, Kullu police allowed only 4x4s. That may have changed, so call before you go.');
+  });
+  it('a closed road also turns into a call, never a yes', () => {
+    const r = evaluate(trip({ date: '2026-12-17' }), inputs({ orders: [order({ ends: null, access: 'closed', issuedAt: '2026-12-12T10:00', starts: '2026-12-12' })] }));
+    expect(r.answer).toBe('CALL_FIRST');
+  });
+  it('an order that states its end date stays firm until then', () => {
+    const r = evaluate(trip({ car: 'small', date: '2026-12-17' }), inputs({ orders: [order({ ends: '2026-12-18', issuedAt: '2026-12-10T10:00', starts: '2026-12-10' })] }));
+    expect(r.answer).toBe('DONT_GO');
+  });
+});

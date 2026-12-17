@@ -5,7 +5,7 @@ import type { Answer, ForecastHour, Gate, GateResult, Inputs, Result, Route, Tri
 import { ORDERS, ORDERS_CHECKED_AT } from './data/orders';
 import { findRoute, MANALI_SISSU_SPOTS, RouteError, routeForecast, type FoundRoute } from './data/route';
 import { REPLAYS, replayInputs } from './data/replays';
-import { DayStrip, type PlaceWeather } from './DayStrip';
+import { DayWeather, TripSteps, type PlaceWeather } from './TripParts';
 import { Details, policeSearch } from './Details';
 import { canMove, clockAt, fiveDays, GATE, moveTo, niceDate, nightsOf, setTime as moveTime, SHORT, stamp, toHours, town } from './format';
 import { PixelScene } from './PixelScene';
@@ -55,14 +55,13 @@ export default function App() {
 
   const [asking, setAsking] = useState(true); // the welcome card
   const [party, setParty] = useState<Party>(plan.party);
-  const [show, setShow] = useState<'up' | 'back'>('back'); // which drive the picture shows
   const [place, setPlace] = useState(1);
   const asked = useRef(0);
 
   const start = async (p: Plan) => {
     const id = ++asked.current;
     setAsking(false); setPastDay(null); setPlan(p); setParty(p.party); setTrip(tripFrom(p)); setPlanned(p.date);
-    setShow(p.oneWay ? 'up' : 'back'); setPlace(1); setLost(null); setLive(null); setFinding(true);
+    setPlace(1); setLost(null); setLive(null); setFinding(true);
     try {
       const f = await findRoute(p.from!, p.to!);
       if (id === asked.current) { setLive(null); setFound({ ...f }); } // never show the last road’s forecast for this one
@@ -71,8 +70,8 @@ export default function App() {
     }
     if (id === asked.current) setFinding(false);
   };
-  const look = (id: string) => { if (!replay) mine.current = trip; setPastDay(id); setTrip(REPLAYS.find((x) => x.id === id)!.trip); setShow('back'); };
-  const goBack = () => { setPastDay(null); setTrip(mine.current); setShow(mine.current.oneWay ? 'up' : 'back'); };
+  const look = (id: string) => { if (!replay) mine.current = trip; setPastDay(id); setTrip(REPLAYS.find((x) => x.id === id)!.trip); };
+  const goBack = () => { setPastDay(null); setTrip(mine.current); };
 
   useEffect(() => {
     let gone = false;
@@ -118,7 +117,7 @@ export default function App() {
   const here = places[Math.min(place, places.length - 1)];
 
   const nights = trip.oneWay ? 0 : nightsOf(trip);
-  const view = trip.oneWay ? 'up' : show;
+  const view = trip.oneWay ? 'up' : 'back'; // the picture shows the drive home, because that is the question
   const day = view === 'back' ? trip.returnDate : trip.date;
   const hour = toHours(view === 'back' ? trip.leaveSissu : trip.leaveManali);
   const at = here?.at(day, hour);
@@ -156,7 +155,7 @@ export default function App() {
         <p className="clock">
           <b>{clockAt(hour)}</b>{' '}
           <span>{sky ? `${SKY_WORDS[sky.sky]}, ${degrees(sky.tempC)}` : lost ? 'Not checked' : inputs ? 'No forecast' : 'Checking…'}</span>
-          {here && <small>{here.name}, {niceDate(day)}</small>}
+          {here && <small><span>{view === 'up' ? 'When you leave' : 'When you start back'}{nights > 0 ? `, ${niceDate(day)}` : ''}</span><span>at {here.name === 'Atal Tunnel' ? 'the Atal Tunnel' : here.name.startsWith('Worst') ? 'the worst point' : here.name}</span></small>}
         </p>
 
         <main>
@@ -176,11 +175,17 @@ export default function App() {
         </main>
 
         {r && <><GateSign gate="up" g={r.up} />{!trip.oneWay && <GateSign gate="back" g={r.back} />}</>}
+        {!lost && <a className="more" href="#trip">See your trip<i aria-hidden="true" /></a>}
         <p className="town start">{from}</p><p className="town end">{to}</p>
       </div>
 
-      {!lost && <DayStrip trip={trip} set={setTrip} route={finding ? { ...route, from, to } : route} now={now} show={view} setShow={setShow} places={places} place={place} setPlace={setPlace} loading={!inputs} />}
-      {r && inputs && <Details r={r} trip={trip} inputs={inputs} set={pickDay} choose={look} replay={replay} found={found} route={route} party={party} places={places} days={days} />}
+      {!lost && !finding && (
+        <div className="below">
+          <TripSteps trip={trip} set={setTrip} route={route} now={now} places={places} answer={r?.answer ?? null} text={problem ?? (r ? mainReason(r)?.text ?? 'Nothing in our sources goes against this trip.' : 'Checking the forecast…')} />
+          <DayWeather trip={trip} route={route} places={places} place={place} setPlace={setPlace} loading={!inputs} />
+          {r && inputs && <Details r={r} trip={trip} inputs={inputs} set={pickDay} choose={look} replay={replay} found={found} route={route} party={party} days={days} />}
+        </div>
+      )}
 
       <WelcomeCard open={asking} now={time} onClose={() => setAsking(false)} onPlan={start} start={planFrom(plan, replay ? mine.current : trip)} />
     </>
@@ -210,7 +215,7 @@ function Proof({ r, inputs, route }: { r: Result; inputs: Inputs; route: Route }
 }
 
 // The reason worth showing first, when several apply.
-const FIRST = ['closed', 'car', 'room', 'return', 'early', 'late', 'heavy-back', 'heavy-up', 'bike', 'news', 'heavy-later', 'stale-forecast', 'no-forecast', 'tunnel-hours', 'orders-unknown'];
+const FIRST = ['closed', 'car', 'room', 'return', 'early', 'late', 'heavy-back', 'heavy-up', 'bike', 'news', 'heavy-later', 'old-order', 'stale-forecast', 'no-forecast', 'tunnel-hours', 'orders-unknown'];
 function mainReason(r: Result) {
   const all = [...r.up.reasons, ...r.back.reasons].filter((x) => x.level === r.answer);
   const rank = (c: string) => (FIRST.includes(c) ? FIRST.indexOf(c) : 99);

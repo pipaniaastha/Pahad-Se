@@ -15,6 +15,7 @@ export const LIMITS = {
   staleHours: 24,
   staleHoursInWinter: 6, // when there is snow or an active order
   newsFreshHours: 6,
+  orderDays: 3, // how long an order with no end date stays a firm yes or no. In December 2026, new ones came every 2 to 4 days.
 } as const;
 
 /** The one road where every order is tracked. Two hours is our estimate from Manali to the tunnel, and from Sissu home. */
@@ -31,6 +32,8 @@ const ms = (local: string) => Date.parse(`${local.length === 10 ? `${local}T00:0
 const hoursBetween = (from: string, to: string) => (ms(to) - ms(from)) / 3_600_000;
 const addHours = (local: string, h: number) => new Date(ms(local) + h * 3_600_000).toISOString().slice(0, 16);
 export const addDays = (date: string, n: number) => addHours(date, n * 24).slice(0, 10);
+
+const dayMonth = (local: string) => new Date(ms(local)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 export function clock(time: string): string {
   const [h, m] = time.slice(-5).split(':').map(Number);
@@ -128,10 +131,16 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
       code: 'orders-unknown', level: 'CALL_FIRST', kind: 'data',
       text: route.orders === 'passes' ? 'We track orders only for the Atal Tunnel part of this road.' : 'We do not track road orders here yet, so ask the local police.',
     });
-  for (const [gate, list] of [['up', upOrders], ['back', backOrders]] as [Gate, Order[]][]) {
+  for (const [gate, list, date] of [['up', upOrders, trip.date], ['back', backOrders, trip.returnDate]] as [Gate, Order[], string][]) {
     for (const o of list) {
       const source = { name: o.sourceName, url: o.url, kind: o.sourceKind };
       const say = (code: string, level: Answer, text: string) => add(gate, { code, level, text, kind: 'order', source });
+      // An old order with no end date may have been replaced, so it can only ask people to call.
+      if (o.ends === null && hoursBetween(o.issuedAt.slice(0, 10), date) > LIMITS.orderDays * 24) {
+        const was = o.access === 'closed' ? 'closed this road to tourists' : o.access === '4x4' ? 'allowed only 4x4s' : o.access === '4x4-or-chains' ? 'allowed only 4x4s or cars with snow chains' : 'set rules for this road';
+        say('old-order', 'CALL_FIRST', `On ${dayMonth(o.issuedAt)}, ${o.office} police ${was}. That may have changed, so call before you go.`);
+        continue;
+      }
       if (o.access === 'closed') {
         say('closed', 'DONT_GO', `${o.office}: the tunnel road is closed to tourist vehicles.`);
         continue;

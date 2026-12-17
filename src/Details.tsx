@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
-import { asSnow, COLD_MEANS, COLD_STEPS, degrees, plainSnow, SKY_WORDS, SNOW_MEANS, SNOW_STEPS, SNOW_WORDS, summary, type ColdLevel, type SnowLevel } from './engine/levels';
+import { asSnow, COLD_MEANS, COLD_STEPS, plainSnow, SNOW_MEANS, SNOW_STEPS, SNOW_WORDS, type ColdLevel, type SnowLevel } from './engine/levels';
 import { evaluate, tripProblem } from './engine/rules';
 import { pastCount, rush, USUAL, type RushLevel } from './engine/rush';
 import type { Answer, Inputs, Reason, Result, Route, Trip } from './engine/types';
 import { POINT } from './data/forecast';
 import { REPLAYS, type Replay } from './data/replays';
 import type { FoundRoute } from './data/route';
-import { canMove, clockAt, GATE, moveTo, niceDate, nightsOf, SHORT, stamp, toHours, town } from './format';
-import type { PlaceWeather } from './DayStrip';
+import { canMove, GATE, moveTo, niceDate, nightsOf, SHORT, stamp, town } from './format';
+import { Part } from './TripParts';
 import { Icon, type IconName } from './Icon';
 import type { Party } from './WelcomeCard';
 
@@ -17,24 +17,20 @@ const CROWD: Record<RushLevel, string> = { quiet: 'Quieter', busy: 'Busy', very:
 const placeFor = (route: Route) => (route.orders !== 'none' ? 'tunnel' as const : /shimla|kufri|narkanda/i.test(`${route.from} ${route.to}`) ? 'shimla' as const : null);
 const RANK: Record<Answer, number> = { NO_CONFLICT: 0, CALL_FIRST: 1, DONT_GO: 2 };
 
-function Part({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return <section className="part"><h2>{title}</h2>{note && <p className="under">{note}</p>}{children}</section>;
-}
 function Box({ icon, title, tag, children }: { icon: IconName; title: string; tag?: Answer; children: ReactNode }) {
   return <div className="box"><h3><Icon name={icon} /><span>{title}</span>{tag && <em className={`tag ${tag}`}>{GATE[tag]}</em>}</h3>{children}</div>;
 }
 
 /** The page under the picture, in the order people need it: the trip, the reasons, other days, what to do, where it comes from. */
-export function Details({ r, trip, inputs, set, choose, replay, found, route, party, places, days }: {
+export function Details({ r, trip, inputs, set, choose, replay, found, route, party, days }: {
   r: Result; trip: Trip; inputs: Inputs; set: (t: Trip) => void; choose: (id: string) => void;
-  replay?: Replay; found: FoundRoute; route: Route; party: Party; places: PlaceWeather[]; days: string[];
+  replay?: Replay; found: FoundRoute; route: Route; party: Party; days: string[];
 }) {
   const tracked = route.orders !== 'none';
   return (
-    <div className="below">
-      <Steps r={r} trip={trip} route={route} places={places} />
+    <>
       <Why r={r} trip={trip} inputs={inputs} route={route} />
-      {!replay && <Days trip={trip} inputs={inputs} route={route} days={days} set={set} r={r} />}
+      {!replay && <Days trip={trip} inputs={inputs} route={route} days={days} set={set} />}
 
       <Part title="Before you leave">
         <div className="boxes">
@@ -67,42 +63,7 @@ export function Details({ r, trip, inputs, set, choose, replay, found, route, pa
         </div>
       </Part>
       <p className="promise">An answer here is not a promise about the road.</p>
-    </div>
-  );
-}
-
-/** The trip as it happens, with the weather at each place and time. */
-function Steps({ r, trip, route, places }: { r: Result; trip: Trip; route: Route; places: PlaceWeather[] }) {
-  const nights = trip.oneWay ? 0 : nightsOf(trip);
-  const go = toHours(trip.leaveManali); const back = toHours(trip.leaveSissu);
-  const full = route.orders === 'full';
-  const at = (name: string) => places.find((p) => p.name === name);
-  const tunnel = at('Atal Tunnel');
-  const start = at(town(route.from)); const end = at(town(route.to));
-  const list: { time: number; day: string; text: string; icon: IconName; where?: PlaceWeather; gate: Answer }[] = [
-    { time: go, day: trip.date, text: `Leave ${town(route.from)}`, icon: 'up', where: start, gate: r.up.status },
-    { time: go + route.hours, day: trip.date, text: full ? 'Reach the Atal Tunnel, then Sissu' : `Reach ${town(route.to)}`, icon: 'flag', where: full ? tunnel : end, gate: r.up.status },
-  ];
-  if (!trip.oneWay) list.push(
-    { time: back, day: trip.returnDate, text: `Start back from ${town(route.to)}`, icon: 'car', where: end ?? tunnel, gate: r.back.status },
-    { time: back + route.hours, day: trip.returnDate, text: `Home in ${town(route.from)}`, icon: 'back', where: start, gate: r.back.status },
-  );
-  return (
-    <Part title="Your trip, step by step" note={nights ? undefined : `${niceDate(trip.date)}. Arrival times are our estimate.`}>
-      <ol className="steps">
-        {list.map((s, i) => {
-          const w = s.where && summary([s.where.at(s.day, s.time)]);
-          return (
-            <li key={s.text}>
-              <p className="when"><Icon name={s.icon} /><b>{i % 2 ? 'About ' : ''}{clockAt(s.time)}</b></p>
-              {nights > 0 && <p className="soft">{niceDate(s.day)}{s.time >= 24 ? ', past midnight' : ''}</p>}
-              <h3>{s.text}</h3>
-              {w && <p>{SKY_WORDS[w.sky]}, {degrees(w.tempC)}{s.where !== start && s.where !== end ? ' at the tunnel' : ''}</p>}
-            </li>
-          );
-        })}
-      </ol>
-    </Part>
+    </>
   );
 }
 
@@ -145,11 +106,9 @@ function Why({ r, trip, inputs, route }: { r: Result; trip: Trip; inputs: Inputs
 }
 
 /** The planned day beside the next few, so a better day is easy to see. */
-function Days({ r, trip, inputs, route, days, set }: { r: Result; trip: Trip; inputs: Inputs; route: Route; days: string[]; set: (t: Trip) => void }) {
+function Days({ trip, inputs, route, days, set }: { trip: Trip; inputs: Inputs; route: Route; days: string[]; set: (t: Trip) => void }) {
   const nights = trip.oneWay ? 0 : nightsOf(trip);
   const past = pastCount(placeFor(route), trip.date, inputs.now);
-  const answers = days.filter((d) => canMove(trip, d, inputs.now)).map((d) => evaluate(moveTo(trip, d), inputs, route).answer);
-  const held = answers.length > 1 && answers.every((a) => a === 'DONT_GO') && r.up.reasons.some((x) => x.code === 'no-end') && r.up.reasons.some((x) => x.kind === 'order' && x.level === 'DONT_GO');
   const fall = (d: string) => inputs.forecast.filter((h) => h.time.startsWith(d));
   return (
     <Part title="Is another day better?" note="Same trip and same times, on other days.">
@@ -173,7 +132,6 @@ function Days({ r, trip, inputs, route, days, set }: { r: Result; trip: Trip; in
             })}
           </tbody>
         </table>
-        {held && <p><b>Why every day says “Don’t go”:</b> the police order has no end date, so we use it until a new one comes.</p>}
         {past && <p>Past count: {past.text} (<a href={past.url} target="_blank" rel="noreferrer">{past.source}</a>).{past.place === 'tunnel' && <> {USUAL.text} (<a href={USUAL.url} target="_blank" rel="noreferrer">{USUAL.source}</a>).</>}</p>}
         <p className="soft">Crowd is our estimate from holidays, weekends and snow. It is not live traffic. Tap a day to switch to it.</p>
       </div>
