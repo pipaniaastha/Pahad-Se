@@ -30,6 +30,6 @@ Fixed rules decide. They are in `src/engine/rules.ts`, with tests beside them. N
 
 ## Built with
 
-React, Vite, TypeScript and Vitest. Forecast by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Fonts: Baloo 2 and Mukta (SIL Open Font License).
+React, Vite, TypeScript and Vitest. Forecast by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Fonts: Jersey 15 and Mukta (SIL Open Font License). The pixel scene is original and drawn in code (`src/PixelScene.tsx`).
 
-**AI tools used:** Claude (planning, rules, tests and the first version of the page). Add any others here.
+**AI tools used:** Claude (planning, rules, tests, page design and pixel scene). Add any others here.

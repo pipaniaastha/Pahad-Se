@@ -1,17 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { addDays, clock, evaluate, isRushDay, tripProblem, whatWouldChange } from './engine/rules';
-import type { Answer, Car, GateResult, Inputs, Result, Trip } from './engine/types';
+import { addDays, clock, evaluate, LIMITS, tripProblem, whatWouldChange } from './engine/rules';
+import type { Answer, Car, Gate, GateResult, Inputs, Result, Trip } from './engine/types';
 import { ORDERS, ORDERS_CHECKED_AT } from './data/orders';
 import { liveForecast, POINT } from './data/forecast';
 import { REPLAYS, replayInputs } from './data/replays';
+import { PixelScene } from './PixelScene';
 
-const HEAD: Record<Answer, { title: string; sub: string }> = {
-  DONT_GO: { title: 'Don’t go to Sissu', sub: 'This plan conflicts with an order, your timings or our snow warning.' },
-  CALL_FIRST: { title: 'Call the police first', sub: 'Something here needs a human answer before you leave.' },
-  NO_CONFLICT: { title: 'No conflict found', sub: 'In the sources we checked. This is not a promise about the road.' },
-};
+const TITLE: Record<Answer, string> = { DONT_GO: 'Don’t go.', CALL_FIRST: 'Call first.', NO_CONFLICT: 'No conflict found.' };
 const SHORT: Record<Answer, string> = { DONT_GO: 'Blocked', CALL_FIRST: 'Call first', NO_CONFLICT: 'No conflict' };
-const WORD: Record<Answer, string> = { DONT_GO: 'Don’t go', CALL_FIRST: 'Call the police first', NO_CONFLICT: 'No conflict found' };
 
 const nowIST = () => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
@@ -61,173 +57,164 @@ export default function App() {
   const inputs = useMemo(() => (replay ? replayInputs(replay.now) : live), [replay, live]);
   const problem = tripProblem(trip, inputs?.now ?? nowIST());
 
+  const r = !problem && inputs && !loading ? evaluate(trip, inputs) : null;
+  const changes = r && inputs ? whatWouldChange(trip, inputs) : [];
+  const hour = toHours(trip.leaveSissu || '14:00');
+  const nights = trip.returnDate && trip.date ? Math.round((Date.parse(trip.returnDate) - Date.parse(trip.date)) / 86_400_000) : 0;
+  const [now, setNow] = useState(9); // the clock in the picture, in hours from the first midnight
+  const snow = useMemo(() => new Map((inputs?.forecast ?? []).map((h) => [h.time, h.tempC <= LIMITS.snowTempC ? h.mm : 0])), [inputs]);
+  // Each forecast amount covers the hour that ends at its label.
+  const snowAt = (h: number) => {
+    const next = Math.floor(h) + 1;
+    return snow.get(`${addDays(trip.date, Math.floor(next / 24))}T${String(next % 24).padStart(2, '0')}:00`) ?? 0;
+  };
+  const shown = ((now % 24) + 24) % 24;
+  const falling = trip.date ? snowAt(now) : 0;
+  const up = (o: Partial<Trip>) => setTrip({ ...trip, ...o });
+  const overnight = trip.returnDate !== trip.date;
+
   return (
     <>
-      <div className="band" aria-hidden="true" />
-      <header className="top">
-        <p className="brand">PahadSe <span lang="hi">पहाड़ से</span></p>
-        <p className="route">Manali to Sissu, and back</p>
-      </header>
+      <div className={`stage ${r?.answer ?? ''} ${shown >= 16.9 || shown < 6.6 ? 'late' : ''}`}>
+        <PixelScene up={r?.up.status ?? 'CALL_FIRST'} back={r?.back.status ?? 'CALL_FIRST'} car={trip.car} day={`${mode}${trip.date}`}
+          leave={toHours(trip.leaveManali || '09:00')} home={hour + nights * 24} snowAt={trip.date ? snowAt : () => 0} onClock={setNow}
+          onCar={() => setTrip((t) => ({ ...t, car: t.car === 'small' ? '4x4' : 'small' }))} />
 
-      <main>
-        <h1>If we go up, will we get home tonight?</h1>
+        <header>
+          <p className="brand">PahadSe</p>
+          <nav aria-label="Choose a day">
+            <button aria-pressed={mode === 'live'} onClick={() => choose('live')}>My trip</button>
+            {REPLAYS.map((x) => <button key={x.id} aria-pressed={mode === x.id} aria-label={`Replay ${x.tab}`} onClick={() => choose(x.id)}>{x.tab}</button>)}
+          </nav>
+        </header>
 
-        <nav className="days" aria-label="Choose a day">
-          <button className={mode === 'live' ? 'on live' : 'live'} aria-pressed={mode === 'live'} onClick={() => choose('live')}>Check my trip</button>
-          <span>or replay a real day</span>
-          {REPLAYS.map((r) => (
-            <button key={r.id} className={mode === r.id ? 'on' : ''} aria-pressed={mode === r.id} onClick={() => choose(r.id)}>{r.tab}</button>
-          ))}
-        </nav>
+        <p className="clock" aria-hidden="true"><b>{clock(`${String(Math.floor(shown)).padStart(2, '0')}:00`)}</b>{falling > 0 ? `snow ${Math.round(falling * 10) / 10} mm/h` : snow.size ? 'no snow' : 'no forecast'}</p>
 
-        {replay && <p className="replay"><b>Replay.</b> It is {clock(replay.now)} on {niceDate(replay.now)}. The app sees only what was published by then.</p>}
+        <main>
+          <h1>Will we get home tonight?</h1>
+          <div className="board" aria-live="polite">
+            {problem ? <p>{problem}</p> : !r ? <p>Checking the forecast…</p> : (
+              <>
+                <h2>{TITLE[r.answer]}</h2>
+                <p>{mainReason(r)?.text ?? 'Nothing in our sources goes against this trip.'}</p>
+                {changes[0] && CHANGE[changes[0].label] && <button className="fix" onClick={() => setTrip(CHANGE[changes[0].label](trip))}>Try: {changes[0].label[0].toLowerCase() + changes[0].label.slice(1)}</button>}
+                {!changes[0] && r.answer !== 'NO_CONFLICT' && <a className="fix" href="tel:01902225630">Call 01902-225630</a>}
+              </>
+            )}
+          </div>
+          {r && inputs && <Proof r={r} inputs={inputs} />}
+        </main>
 
-        <div className="grid">
-          <TripForm trip={trip} set={setTrip} lockDate={!!replay} />
-          <section aria-live="polite">
-            {problem ? <p className="notice">{problem}</p>
-              : loading || !inputs ? <p className="notice">Checking the forecast…</p>
-              : <Answers trip={trip} inputs={inputs} after={replay?.note} />}
-          </section>
-        </div>
-      </main>
+        {r && <><GateSign gate="up" g={r.up} /><GateSign gate="back" g={r.back} /></>}
 
-      <footer>
-        <p>Snow is checked at one point near the tunnel ({POINT.lat}° N, {POINT.lon}° E, 3,060 m). Solang and Sissu can have different weather.</p>
-        <p>Snow limits are our own starting values, not official ones. Forecast by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0).</p>
-      </footer>
+        <form className="controls" onSubmit={(e) => e.preventDefault()}>
+          <div className="cars" role="group" aria-label="Your car">
+            {(['small', '4x4'] as Car[]).map((c) => <button type="button" key={c} aria-pressed={trip.car === c} onClick={() => up({ car: c })}>{c === 'small' ? 'Small car' : '4x4'}</button>)}
+          </div>
+          {mode === 'live' && <label className="day">Going on<input type="date" value={trip.date} onChange={(e) => up({ date: e.target.value, returnDate: overnight && e.target.value ? addDays(e.target.value, 1) : e.target.value })} /></label>}
+          <label className="time"><span><span>Leave Sissu at <b>{trip.leaveSissu ? clock(trip.leaveSissu) : '…'}</b></span><span>Snow each hour</span></span>
+            <SnowBars at={(h) => (trip.returnDate ? snowAt(h + nights * 24) : 0)} />
+            <input type="range" min={10} max={22} step={0.5} value={hour || 14} aria-valuetext={trip.leaveSissu && clock(trip.leaveSissu)}
+              onChange={(e) => { const v = Number(e.target.value); up({ leaveSissu: `${String(Math.floor(v)).padStart(2, '0')}:${v % 1 ? '30' : '00'}` }); }} />
+          </label>
+        </form>
+      </div>
+
+      {inputs && <Details r={r} trip={trip} inputs={inputs} set={setTrip} note={replay} />}
     </>
   );
 }
 
-function TripForm({ trip, set, lockDate }: { trip: Trip; set: (t: Trip) => void; lockDate: boolean }) {
+const toHours = (t: string) => Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
+
+/** Forecast snow for each hour, lined up with the slider below it. */
+function SnowBars({ at }: { at: (hour: number) => number }) {
+  const hours = Array.from({ length: 12 }, (_, i) => at(10 + i));
+  return <span className="bars" role="img" aria-label={hours.some((m) => m > 0) ? 'Snow forecast for each hour' : 'No snow forecast'}>{hours.map((m, i) => <i key={i} style={{ height: m > 0 ? `${Math.min(100, 14 + m * 15)}%` : '0' }} />)}</span>;
+}
+
+/** A small note under the board: who said it, when, and the link. */
+function Proof({ r, inputs }: { r: Result; inputs: Inputs }) {
+  const top = mainReason(r);
+  const order = top?.kind === 'order' ? inputs.orders.find((o) => o.url === top.source?.url) : undefined;
+  if (order) return (
+    <p className="proof"><b>{order.sourceKind === 'news' ? 'News report' : 'Government notice'}</b> {niceDate(order.issuedAt)}<br />
+      <a href={order.url} target="_blank" rel="noreferrer">Read it on {order.sourceName}</a>{order.sourceKind === 'news' && <span>Not the original order</span>}</p>
+  );
+  if (top?.kind === 'news' && top.source) return <p className="proof"><b>News report</b><br /><a href={top.source.url} target="_blank" rel="noreferrer">Read it on {top.source.name}</a></p>;
+  return (
+    <p className="proof"><b>{top?.kind === 'snow' ? 'Our snow warning' : 'What we checked'}</b> {stamp(inputs.forecastCheckedAt)}<br />
+      <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Forecast by Open-Meteo</a><span>{top?.kind === 'snow' ? 'Not a police order' : 'No order found'}</span></p>
+  );
+}
+
+// The reason worth showing first, when several apply.
+const FIRST = ['closed', 'car', 'room', 'return', 'early', 'late', 'heavy-back', 'heavy-up', 'news', 'heavy-later'];
+function mainReason(r: Result) {
+  const all = [...r.up.reasons, ...r.back.reasons].filter((x) => x.level === r.answer);
+  const rank = (c: string) => (FIRST.includes(c) ? FIRST.indexOf(c) : 99);
+  return all.sort((a, b) => rank(a.code) - rank(b.code))[0];
+}
+
+const CHANGE: Record<string, (t: Trip) => Trip> = {
+  'Go in a 4x4': (t) => ({ ...t, car: '4x4' }),
+  'Leave Sissu by 2 PM': (t) => ({ ...t, leaveSissu: '14:00' }),
+  'Book a room in Lahaul': (t) => ({ ...t, hasRoom: true }),
+};
+
+function GateSign({ gate, g }: { gate: Gate; g: GateResult }) {
+  return <p className={`sign ${gate} ${g.status}`}>{gate === 'up' ? 'Way up' : 'Way back'}<b>{SHORT[g.status]}</b></p>;
+}
+
+function Details({ r, trip, inputs, set, note }: { r: Result | null; trip: Trip; inputs: Inputs; set: (t: Trip) => void; note?: { now: string; note: string } }) {
   const up = (o: Partial<Trip>) => set({ ...trip, ...o });
-  const overnight = trip.returnDate !== trip.date;
+  const sources = r ? [...new Map([...r.up.reasons, ...r.back.reasons].flatMap((x) => (x.source ? [[x.source.url, x.source] as const] : []))).values()] : [];
   return (
-    <form className="form" onSubmit={(e) => e.preventDefault()}>
-      <fieldset>
-        <legend>Your car</legend>
-        <div className="pick">
-          {(['small', '4x4'] as Car[]).map((c) => (
-            <label key={c}><input type="radio" name="car" checked={trip.car === c} onChange={() => up({ car: c })} /><span>{c === 'small' ? 'Small car' : '4x4'}</span></label>
-          ))}
+    <div className="below">
+      <details>
+        <summary>Change more</summary>
+        <div className="row">
+          <label>Leave Manali<input type="time" value={trip.leaveManali} onChange={(e) => up({ leaveManali: e.target.value })} /></label>
+          <label className="tick"><input type="checkbox" checked={trip.returnDate !== trip.date} onChange={(e) => trip.date && up({ returnDate: e.target.checked ? addDays(trip.date, 1) : trip.date })} />Back the next day</label>
+          <label className="tick"><input type="checkbox" checked={trip.hasRoom} onChange={(e) => up({ hasRoom: e.target.checked })} />Room booked in Lahaul</label>
         </div>
-      </fieldset>
-      <label>Going up on
-        <input type="date" value={trip.date} disabled={lockDate} onChange={(e) => up({ date: e.target.value, returnDate: overnight && e.target.value ? addDays(e.target.value, 1) : e.target.value })} />
-      </label>
-      <div className="two">
-        <label>Leave Manali<input type="time" value={trip.leaveManali} onChange={(e) => up({ leaveManali: e.target.value })} /></label>
-        <label>Leave Sissu<input type="time" value={trip.leaveSissu} onChange={(e) => up({ leaveSissu: e.target.value })} /></label>
-      </div>
-      <label className="check"><input type="checkbox" checked={overnight} onChange={(e) => trip.date && up({ returnDate: e.target.checked ? addDays(trip.date, 1) : trip.date })} />Staying one night, back the next day</label>
-      <label className="check"><input type="checkbox" checked={trip.hasRoom} onChange={(e) => up({ hasRoom: e.target.checked })} />We have a confirmed room in Lahaul</label>
-    </form>
-  );
-}
-
-function Answers({ trip, inputs, after }: { trip: Trip; inputs: Inputs; after?: string }) {
-  const r = evaluate(trip, inputs);
-  const changes = whatWouldChange(trip, inputs);
-  const other: Car = trip.car === 'small' ? '4x4' : 'small';
-  const otherAnswer = evaluate({ ...trip, car: other }, inputs).answer;
-  const sources = [...new Map([...r.up.reasons, ...r.back.reasons].flatMap((x) => (x.source ? [[x.source.url, x.source] as const] : []))).values()];
-
-  return (
-    <div className={`answer ${r.answer}`}>
-      <div className="verdict">
-        <h2>{HEAD[r.answer].title}</h2>
-        <p>{HEAD[r.answer].sub}</p>
-      </div>
-
-      <Road r={r} />
-
-      <div className="gates">
-        <GateCard title="Way up" place="Solang gate" g={r.up} />
-        <GateCard title="Way back" place="Sissu gate" g={r.back} />
-      </div>
-
-      <dl className="facts">
-        <dt>What officials allow</dt><dd>{r.officials.map((o) => <p key={o}>{o}</p>)}</dd>
-        <dt>Our snow warning</dt><dd><p>{r.snowWarning}</p><p className="small">This is ours, not a police order.</p></dd>
-        <dt>Same trip in a {other === '4x4' ? '4x4' : 'small car'}</dt><dd><p>{WORD[otherAnswer]}</p></dd>
-      </dl>
-
-      {r.answer !== 'NO_CONFLICT' && (
-        <section className="change">
-          <h3>What would change this answer?</h3>
-          {changes.length ? <ul>{changes.map((c) => <li key={c.label}><b>{c.label}</b><span>{WORD[c.answer]}</span></li>)}</ul>
-            : <p>Changing your car, return time or room does not improve it. {r.answer === 'DONT_GO' ? 'Choose another day.' : 'Call before you leave.'}</p>}
-        </section>
-      )}
-
-      {r.answer !== 'NO_CONFLICT' && <Calls trip={trip} />}
-
-      <section>
-        <h3>Ready to leave?</h3>
-        <ul className="ready">
-          <li>A confirmed room for tonight, in case you are held on the way back</li>
-          <li>Food, water, warm clothes, medicines and a charged phone</li>
-          <li>A date you can change{isRushDay(trip.date) ? ', because this is a rush day' : ''}</li>
-        </ul>
-        {r.advice.map((a) => <p key={a} className="small">{a}</p>)}
-        <p className="small">If snow starts while you are up there, stay where you are protected and call the police before moving.</p>
-      </section>
-
-      <section className="from">
-        <h3>Where this comes from</h3>
-        {sources.map((s) => <p key={s.url}>{s.kind === 'news' ? 'News report' : 'Official order'}: <a href={s.url}>{s.name}</a></p>)}
-        <p>Orders checked {stamp(inputs.ordersCheckedAt)}. Forecast checked {stamp(inputs.forecastCheckedAt)}.</p>
-        {after && <p><b>About this day:</b> {after}</p>}
-      </section>
+      </details>
+      {r && <>
+        <details>
+          <summary>Why this answer?</summary>
+          <div className="cols">
+            {(['up', 'back'] as Gate[]).map((g) => (
+              <section key={g}><h3>{g === 'up' ? 'Way up' : 'Way back'}</h3>{r[g].reasons.length ? <ul>{r[g].reasons.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul> : <p>Nothing found.</p>}</section>
+            ))}
+            <section><h3>What officials allow</h3>{r.officials.map((o) => <p key={o}>{o}</p>)}</section>
+            <section><h3>Our snow warning</h3><p>{r.snowWarning} This is ours, not a police order.</p></section>
+          </div>
+        </details>
+        <details>
+          <summary>Who to call and what to pack</summary>
+          <div className="cols">
+            <section className="calls"><h3>Call</h3>
+              {/* TODO: ring both numbers before making the site public. */}
+              <p><a href="tel:01902225630">01902-225630</a> Kullu emergency centre</p>
+              <p><a href="tel:8988092298">89880-92298</a> Lahaul-Spiti police</p>
+              <p><a href="tel:112">112</a> Emergency</p>
+            </section>
+            <section><h3>Pack</h3><p>Food, water, warm clothes, medicines and a charged phone. Have a confirmed room too, in case you are held at Sissu.</p></section>
+            <section><h3>If snow starts up there</h3><p>Stay sheltered. Call the police before moving.</p></section>
+            {r.advice.length > 0 && <section><h3>Good to know</h3>{r.advice.map((a) => <p key={a}>{a}</p>)}</section>}
+          </div>
+        </details>
+        <details>
+          <summary>Sources</summary>
+          <div className="cols">
+            <section>{sources.map((x) => <p key={x.url}>{x.kind === 'news' ? 'News report' : 'Official order'}: <a href={x.url}>{x.name}</a></p>)}
+              <p>Orders checked {stamp(inputs.ordersCheckedAt)}.</p><p>Forecast checked {stamp(inputs.forecastCheckedAt)}, from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0).</p></section>
+            <section><p>Snow is checked at one point near the tunnel ({POINT.lat}° N, {POINT.lon}° E, 3,060 m). The snow limits are ours, not official.</p></section>
+            {note && <section><p><b>Replay.</b> The app knows only what was published by {stamp(note.now)}. {note.note}</p></section>}
+          </div>
+        </details>
+      </>}
+      <p className="promise">{note ? `Replay of ${niceDate(trip.date)}, checked the evening before. ` : ''}An answer here is not a promise about the road.</p>
     </div>
-  );
-}
-
-function GateCard({ title, place, g }: { title: string; place: string; g: GateResult }) {
-  return (
-    <section className={`gate ${g.status}`}>
-      <p className="place">{place}</p>
-      <h3>{title}: {SHORT[g.status]}</h3>
-      {g.reasons.length ? <ul>{g.reasons.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul> : <p>Nothing found against this part of your trip.</p>}
-    </section>
-  );
-}
-
-function Calls({ trip }: { trip: Trip }) {
-  return (
-    <section className="calls">
-      <h3>Who to call</h3>
-      {/* TODO: ring both numbers before making the site public. */}
-      <p><a href="tel:01902225630">01902-225630</a> Kullu District Emergency Centre</p>
-      <p><a href="tel:8988092298">89880-92298</a> Lahaul-Spiti Police Control Room</p>
-      <p><a href="tel:112">112</a> Emergency</p>
-      <p className="ask">Ask: “Is my {trip.car === 'small' ? 'small car' : '4x4'} allowed from Solang to Sissu on {niceDate(trip.date)}, and can I come back at {clock(trip.leaveSissu)}?”</p>
-    </section>
-  );
-}
-
-/** The road, drawn as a ridge with its two gates. */
-function Road({ r }: { r: Result }) {
-  const label = `Way up: ${SHORT[r.up.status]}. Way back: ${SHORT[r.back.status]}.`;
-  const bar = (x: number, y: number, s: Answer) => (
-    <g className={`bar ${s}`} transform={`translate(${x} ${y})`}>
-      <rect x="-3" y="-30" width="6" height="30" rx="2" />
-      <rect className="arm" x="0" y="-29" width="42" height="7" rx="2" transform={`rotate(${s === 'DONT_GO' ? 0 : s === 'CALL_FIRST' ? -32 : -72} 0 -26)`} />
-    </g>
-  );
-  return (
-    <svg className="road" viewBox="0 0 640 170" role="img" aria-label={label}>
-      <path className="far" d="M0 120 70 64l46 34 72-70 58 58 50-40 84 78 62-66 54 50 60-52 84 70v44H0z" />
-      <path className="near" d="M0 170v-28l150-22 120-44 60-20 70 24 120 22 120 14v54z" />
-      <path className="way" d="M24 144 C120 134 160 122 258 84 M392 82 C470 98 520 106 616 120" />
-      <path className="tunnel" d="M258 84 L392 82" />
-      {bar(170, 119, r.up.status)}
-      {bar(470, 100, r.back.status)}
-      <text x="24" y="163">Manali</text>
-      <text x="170" y="147" textAnchor="middle">Solang</text>
-      <text x="325" y="112" textAnchor="middle">Atal Tunnel</text>
-      <text x="616" y="143" textAnchor="end">Sissu</text>
-    </svg>
   );
 }
