@@ -39,6 +39,18 @@ Police orders depend on the type of vehicle, not its size, so there are four cho
 - "4x4s or chains" lets a car with chains through.
 - **Our own rule:** if snow or ice is likely, a bike always gets "Don't go".
 
+## Snow and cold levels
+
+`src/engine/levels.ts` turns the forecast into plain words. It describes one hour and never changes the answer.
+
+| Snow in one hour (melted) | Words |
+| --- | --- |
+| 0.1 to 0.5 mm | Light snow: go slow |
+| 0.5 to 1 mm | Steady snow: risky |
+| 1 mm or more | Heavy snow: hazardous |
+
+The snow steps come from [Yr](https://hjelp.yr.no/hc/en-us/articles/115003696813-What-does-light-and-heavy-rain-mean). The 0 to 4 °C frost range comes from the [UK Met Office](https://weather.metoffice.gov.uk/learn-about/weather/types-of-weather/frost-and-ice/forecasting-frost). The words are ours.
+
 ## Rush estimate
 
 `src/engine/rush.ts` gives each day a level: quieter, busy or very busy. It uses the calendar and the snow forecast.

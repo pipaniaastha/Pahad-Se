@@ -12,6 +12,8 @@ const ART = {
   pack: ['....oooo....', '....o..o....', '..gggggggg..', '.gggggggggg.', '.gggggggggg.', '.gkkkkkkkkg.', '.gggyyyyggg.', '.gggyyyyggg.', '.gggggggggg.', '.gggggggggg.', '..gggggggg..', '............'],
   paper: ['............', '..tttttttt..', '..tkkkkkkt..', '..tttttttt..', '..tkkkkktt..', '..tttttttt..', '..tkkkkkkt..', '..tttttttt..', '..tkkkkttt..', '..tttttttt..', '..tttttttt..', '............'],
   lamp: ['.....kk.....', '....k..k....', '...kkkkkk...', '...kyyyyk...', '..kyywwyyk..', '..kyywwyyk..', '..kyywwyyk..', '..kyyyyyyk..', '...kyyyyk...', '...kkkkkk...', '..kkkkkkkk..', '............'],
+  cold: ['.....kk.....', '....kwwk....', '....kwwk.yy.', '....kwrk....', '....kwrk.yy.', '....kwrk....', '....kwrk.yy.', '...kwrrwk...', '..kwrrrrwk..', '..kwrrrrwk..', '...kwwwwk...', '....kkkk....'],
+  clock: ['............', '...kkkkkk...', '..kwwwwwwk..', '.kwwwkwwwwk.', '.kwwwkwwwwk.', '.kwwwkwwwwk.', '.kwwwkkkwwk.', '.kwwwwwwwwk.', '.kwwwwwwwwk.', '..kwwwwwwk..', '...kkkkkk...', '............'],
   car: ['............', '............', '....rrrrr...', '...rwwrwwr..', '..rwwwrwwwr.', '.rrrrrrrrrr.', 'rrrrrrrrrrry', 'rrkkrrrrkkrr', '..kk....kk..', '............', '............', '............'],
 };
 export type IconName = keyof typeof ART;
