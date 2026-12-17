@@ -8,6 +8,7 @@ import { REPLAYS, replayInputs } from './data/replays';
 import { DayWeather, TripSteps, type PlaceWeather } from './TripParts';
 import { Details, policeSearch } from './Details';
 import { canMove, clockAt, fiveDays, GATE, moveTo, niceDate, nightsOf, setTime as moveTime, SHORT, stamp, toHours, town } from './format';
+import { DaySlider, whereAt } from './DaySlider';
 import { PixelScene } from './PixelScene';
 import { CAR_LIST, firstPlan, WelcomeCard, type Party, type Plan } from './WelcomeCard';
 
@@ -56,6 +57,7 @@ export default function App() {
   const [asking, setAsking] = useState(true); // the welcome card
   const [party, setParty] = useState<Party>(plan.party);
   const [place, setPlace] = useState(1);
+  const [sunAt, setSunAt] = useState<number | null>(null); // the hour they dragged the sun to
   const asked = useRef(0);
 
   const start = async (p: Plan) => {
@@ -119,7 +121,9 @@ export default function App() {
   const nights = trip.oneWay ? 0 : nightsOf(trip);
   const view = trip.oneWay ? 'up' : 'back'; // the picture shows the drive home, because that is the question
   const day = view === 'back' ? trip.returnDate : trip.date;
-  const hour = toHours(view === 'back' ? trip.leaveSissu : trip.leaveManali);
+  const hour = sunAt ?? toHours(view === 'back' ? trip.leaveSissu : trip.leaveManali);
+  // A new time or day puts the sun back at the time they set off.
+  useEffect(() => setSunAt(null), [trip.date, trip.returnDate, trip.leaveManali, trip.leaveSissu, trip.oneWay, pastDay]);
   const at = here?.at(day, hour);
   const sky = summary([at]);
   const days = fiveDays(planned, trip, time);
@@ -133,7 +137,7 @@ export default function App() {
     <>
       <div className={`stage ${r?.answer ?? ''} ${hour >= 16.9 || hour < 6.6 ? 'late' : ''}`}>
         <PixelScene up={r?.up.status ?? 'CALL_FIRST'} back={r?.back.status ?? 'CALL_FIRST'} car={trip.car} tunnel={route.orders !== 'none'}
-          show={view} leave={toHours(trip.leaveManali)} goHome={toHours(trip.leaveSissu)} oneWay={!!trip.oneWay} snowAt={() => (at ? asSnow(at) : 0)}
+          hour={hour} driveHours={route.hours} sameDay={nights === 0} leave={toHours(trip.leaveManali)} goHome={toHours(trip.leaveSissu)} oneWay={!!trip.oneWay} snowAt={() => (at ? asSnow(at) : 0)}
           onCar={() => setTrip((t) => ({ ...t, car: CAR_LIST[(CAR_LIST.indexOf(t.car) + 1) % CAR_LIST.length] }))} />
 
         <header>
@@ -155,7 +159,7 @@ export default function App() {
         <p className="clock">
           <b>{clockAt(hour)}</b>{' '}
           <span>{sky ? `${SKY_WORDS[sky.sky]}, ${degrees(sky.tempC)}` : lost ? 'Not checked' : inputs ? 'No forecast' : 'Checking…'}</span>
-          {here && <small><span>{view === 'up' ? 'When you leave' : 'When you start back'}{nights > 0 ? `, ${niceDate(day)}` : ''}</span><span>at {here.name === 'Atal Tunnel' ? 'the Atal Tunnel' : here.name.startsWith('Worst') ? 'the worst point' : here.name}</span></small>}
+          {here && <small><span>{whereAt(trip, route, hour, r)}{nights > 0 ? `, ${niceDate(day)}` : ''}</span><span>Weather at {here.name === 'Atal Tunnel' ? 'the Atal Tunnel' : here.name.startsWith('Worst') ? 'the worst point' : here.name}</span></small>}
         </p>
 
         <main>
@@ -175,6 +179,7 @@ export default function App() {
         </main>
 
         {r && <><GateSign gate="up" g={r.up} />{!trip.oneWay && <GateSign gate="back" g={r.back} />}</>}
+        {!lost && <DaySlider hour={hour} setHour={setSunAt} day={day} place={here} />}
         {!lost && <a className="more" href="#trip">See your trip<i aria-hidden="true" /></a>}
         <p className="town start">{from}</p><p className="town end">{to}</p>
       </div>

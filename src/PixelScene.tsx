@@ -5,13 +5,14 @@ import type { Answer, Car } from './engine/types';
 
 interface Props {
   up: Answer; back: Answer; car: Car;
-  leave: number; // hour they leave Manali
+  hour: number; // the time of day the picture shows
+  driveHours: number; leave: number; // hours of driving each way, and the hour they leave
   goHome: number; // hour they start back
   snowAt: (hour: number) => number; // forecast snow in mm for that hour
   onCar: () => void;
   oneWay?: boolean; // the car stays at the far end
   tunnel: boolean; // draw the Atal Tunnel, or an open mountain road
-  show: 'up' | 'back'; // which drive the picture shows: setting off, or starting back
+  sameDay: boolean; // false: the picture shows the day they come back, so the car starts at the far end
 }
 type Ctx = CanvasRenderingContext2D;
 
@@ -105,7 +106,7 @@ export function sprite(c: Ctx, art: string[], x: number, y: number, flip = false
 }
 
 function layout(W: number, H: number) {
-  const floor = Math.round(H * 0.83);
+  const floor = Math.round(H * (W < 150 ? 0.69 : 0.72));
   const road = (x: number) => {
     const t = x / W;
     const rise = Math.sin(Math.min(1, t / 0.42) * Math.PI / 2) * 9 - Math.max(0, (t - 0.64) / 0.36) ** 1.4 * 7;
@@ -133,7 +134,7 @@ export const windows = (c: Ctx, x: number, y: number) => { c.fillRect(x + 2, y -
 
 function backdrop(c: Ctx, W: number, H: number, hour: number, tunnel: boolean) {
   const [top, low] = sky(hour);
-  const bands = 14; const skyH = Math.round(H * 0.82);
+  const bands = 14; const skyH = Math.round(H * 0.72);
   for (let y = 0; y < H; y++) { c.fillStyle = rgb(mix(top, low, Math.min(bands, Math.floor(y / skyH * bands)) / bands)); c.fillRect(0, y, W, 1); }
   const dark = darkness(hour);
   if (dark > 0.4) for (let i = 0; i < 60; i++) { c.fillStyle = `rgba(255,255,255,${dark * (0.4 + noise(i) * 0.6)})`; c.fillRect(Math.floor((0.46 + noise(i + 9) * 0.54) * W), Math.floor(noise(i + 70) * H * 0.45), 1, 1); }
@@ -192,7 +193,7 @@ export function PixelScene(props: Props) {
     const c = canvas.getContext('2d')!;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const stage = document.createElement('canvas'); const s = stage.getContext('2d')!;
-    let W = 0; let H = 0; let key = ''; let raf = 0; let last = 0; let flakes = 0; let carX = 0; let carY = 0;
+    let W = 0; let H = 0; let key = ''; let raf = 0; let last = 0; let flakes = 0; let carX = 0; let shownX = NaN; let carY = 0;
     const puffs: { x: number; y: number; t: number }[] = [];
 
     const resize = () => {
@@ -205,12 +206,11 @@ export function PixelScene(props: Props) {
       raf = requestAnimationFrame(draw);
       if (now - last < 50 || !W) return;
       last = now;
-      const { up, back, car, leave, goHome, snowAt, tunnel, show, oneWay } = live.current;
+      const { up, back, car, hour: at, driveHours, leave, goHome, snowAt, tunnel, sameDay, oneWay } = live.current;
       const { road, x } = layout(W, H); const cw = 18;
       const g1 = x.gate1 - cw - 3; const g2 = x.gate2 + 5;
 
-      const home = show === 'back' && !oneWay;
-      const at = home ? goHome : leave;
+      const home = !oneWay && at >= goHome;
       const stuckUp = up === 'DONT_GO'; const stuckBack = back === 'DONT_GO';
       const clock = ((at % 24) + 24) % 24; const dark = darkness(clock);
       const tick = Math.round(clock * 12);
@@ -219,7 +219,12 @@ export function PixelScene(props: Props) {
       c.drawImage(stage, 0, 0);
 
       // A blocked car waits at its gate. Otherwise it is where that drive starts.
-      const pos = home ? (stuckBack ? g2 : x.sissu) : stuckUp ? g1 : x.manali;
+      const along = (from: number, to: number, start: number) => from + (to - from) * clamp((at - start) / driveHours);
+      const target = stuckUp && sameDay ? along(x.manali, g1, leave)
+        : home ? along(x.sissu, stuckBack ? g2 : x.manali, goHome)
+          : sameDay ? along(x.manali, x.sissu, leave) : x.sissu;
+      shownX = Number.isNaN(shownX) || still ? target : shownX + (target - shownX) * 0.3; // glide, so dragging looks smooth
+      const pos = Math.abs(target - shownX) < 0.5 ? target : shownX;
       const inside = tunnel && pos + cw / 2 > x.in && pos + cw / 2 < x.out;
 
       const houses = [W * 0.045, W * 0.115, W * 0.885, W * 0.945].map(Math.round);
