@@ -1,0 +1,255 @@
+// PahadSe rules. Pure functions: no clock, no network, no AI.
+// The same file runs in the browser today and in Lambda later.
+import type {
+  Answer, Car, Change, ForecastHour, Gate, GateResult, Inputs, NewsReport, Order, Reason, Result, Trip,
+} from './types';
+
+// Our own starting values, not official limits. Do not tune them to fit a day already seen.
+export const LIMITS = {
+  snowTempC: 4,
+  heavyMm: 10,
+  lightMm: 2,
+  lightHourMm: 0.5,
+  hoursManaliToTunnel: 2,
+  hoursHomeAndMargin: 4, // 2 to drive, 2 spare
+  iceDays: 3,
+  staleHours: 24,
+  staleHoursInWinter: 6, // when there is snow or an active order
+  newsFreshHours: 6,
+} as const;
+
+const RANK: Record<Answer, number> = { NO_CONFLICT: 0, CALL_FIRST: 1, DONT_GO: 2 };
+const worst = (list: Answer[]): Answer =>
+  list.reduce<Answer>((a, b) => (RANK[b] > RANK[a] ? b : a), 'NO_CONFLICT');
+
+// ---------- time ----------
+const ms = (local: string) => Date.parse(`${local.length === 10 ? `${local}T00:00` : local}:00Z`);
+const hoursBetween = (from: string, to: string) => (ms(to) - ms(from)) / 3_600_000;
+const addHours = (local: string, h: number) => new Date(ms(local) + h * 3_600_000).toISOString().slice(0, 16);
+export const addDays = (date: string, n: number) => addHours(date, n * 24).slice(0, 10);
+
+export function clock(time: string): string {
+  const [h, m] = time.slice(-5).split(':').map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+// ---------- snow ----------
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+function snowOn(forecast: ForecastHour[], date: string) {
+  const hours = forecast.filter((h) => h.time.startsWith(date));
+  const amount = (h: ForecastHour) => (h.tempC <= LIMITS.snowTempC ? h.mm : 0);
+  return {
+    complete: hours.length === 24,
+    total: round1(hours.reduce((s, h) => s + amount(h), 0)),
+    until(end: string) {
+      const part = hours.filter((h) => h.time <= end).map(amount);
+      return { mm: round1(part.reduce((s, x) => s + x, 0)), peak: Math.max(0, ...part) };
+    },
+  };
+}
+
+const isLight = (s: { mm: number; peak: number }) => s.mm >= LIMITS.lightMm || s.peak >= LIMITS.lightHourMm;
+
+// ---------- orders ----------
+/** The order in force for each office on a date. A newer order replaces that office's older one for the same road. */
+export function activeOrders(orders: Order[], now: string, date: string): Order[] {
+  const newest = new Map<string, Order>();
+  for (const o of orders) {
+    if (o.road !== 'tunnel' || o.issuedAt > now || o.starts > date) continue;
+    const seen = newest.get(o.office);
+    if (!seen || o.issuedAt > seen.issuedAt) newest.set(o.office, o);
+  }
+  // Check the end date last, so an expired order never brings an older one back.
+  return [...newest.values()].filter((o) => !o.lifted && (o.ends === null || o.ends >= date));
+}
+
+function describe(o: Order): string {
+  const by = o.sourceKind === 'news' ? `reported by ${o.sourceName}` : o.sourceName;
+  const rule =
+    o.access === 'closed' ? 'closed to tourist vehicles' : o.access === '4x4' ? 'only 4x4s allowed' : 'all cars allowed';
+  const extra = [
+    o.openFrom && o.openUntil && `tunnel entry ${clock(o.openFrom)} to ${clock(o.openUntil)}`,
+    o.leaveSissuBefore && `leave Sissu before ${clock(o.leaveSissuBefore)}`,
+    o.roomNeeded && 'room booking needed',
+  ].filter(Boolean);
+  return `${o.office}: ${[rule, ...extra].join(', ')} (${by}).`;
+}
+
+// ---------- news ----------
+export function newsEffect(n: NewsReport, now: string, tripDate: string): 'ignore' | 'watch' | 'warn' {
+  if (!n.reportedAt) return 'ignore';
+  const age = hoursBetween(n.reportedAt, now);
+  if (age < 0 || age > LIMITS.newsFreshHours) return 'ignore';
+  return tripDate === now.slice(0, 10) ? 'warn' : 'watch';
+}
+
+export const isRushDay = (date: string) => {
+  const day = new Date(ms(date)).getUTCDay();
+  const md = date.slice(5);
+  return day === 0 || day === 6 || md >= '12-23' || md === '01-01';
+};
+
+// ---------- the trip form ----------
+export function tripProblem(t: Trip, now: string): string | null {
+  if (!t.date || !t.leaveManali || !t.leaveSissu || !t.returnDate) return 'Fill in the date and both times.';
+  if (`${t.date}T${t.leaveManali}` < now) return 'That start time has already passed. Choose a later one.';
+  if (t.returnDate < t.date) return 'The return date is before the trip.';
+  if (hoursBetween(`${t.date}T${t.leaveManali}`, `${t.returnDate}T${t.leaveSissu}`) < LIMITS.hoursManaliToTunnel)
+    return `Allow at least ${LIMITS.hoursManaliToTunnel} hours between leaving Manali and leaving Sissu.`;
+  return null;
+}
+
+// ---------- the decision ----------
+export function evaluate(trip: Trip, input: Inputs): Result {
+  const reasons: Reason[] = [];
+  const advice: string[] = [];
+  const add = (gate: Gate | 'both', r: Omit<Reason, 'gate'>) =>
+    (gate === 'both' ? (['up', 'back'] as Gate[]) : [gate]).forEach((g) => reasons.push({ ...r, gate: g }));
+
+  const atTunnel = addHours(`${trip.date}T${trip.leaveManali}`, LIMITS.hoursManaliToTunnel);
+  const homeBy = addHours(`${trip.returnDate}T${trip.leaveSissu}`, LIMITS.hoursHomeAndMargin);
+
+  // 1. Orders
+  const upOrders = activeOrders(input.orders, input.now, trip.date);
+  const backOrders = activeOrders(input.orders, input.now, trip.returnDate);
+  for (const [gate, list] of [['up', upOrders], ['back', backOrders]] as [Gate, Order[]][]) {
+    for (const o of list) {
+      const source = { name: o.sourceName, url: o.url, kind: o.sourceKind };
+      const say = (code: string, level: Answer, text: string) => add(gate, { code, level, text, kind: 'order', source });
+      if (o.access === 'closed') {
+        say('closed', 'DONT_GO', `${o.office}: the tunnel road is closed to tourist vehicles.`);
+        continue;
+      }
+      if (o.access === '4x4' && trip.car === 'small') say('car', 'DONT_GO', `${o.office}: only 4x4s are allowed. Yours is a small car.`);
+      if (gate === 'up') {
+        const t = atTunnel.slice(11);
+        if (o.roomNeeded && !trip.hasRoom) say('room', 'DONT_GO', `${o.office}: you need a confirmed room booking in Lahaul.`);
+        if (o.openFrom && t < o.openFrom) say('early', 'DONT_GO', `You would reach the tunnel about ${clock(t)}. It opens for tourists at ${clock(o.openFrom)}.`);
+        if (o.openUntil && t >= o.openUntil) say('late', 'DONT_GO', `You would reach the tunnel about ${clock(t)}. Entry ends at ${clock(o.openUntil)}.`);
+      } else if (o.leaveSissuBefore && trip.leaveSissu >= o.leaveSissuBefore) {
+        say('return', 'DONT_GO', `${o.office}: leave Sissu before ${clock(o.leaveSissuBefore)}. You plan to leave at ${clock(trip.leaveSissu)}.`);
+      }
+      if (o.ends === null) say('no-end', 'CALL_FIRST', `${o.office}’s order has no end date, so it may have changed.`);
+    }
+  }
+
+  // 2. Snow
+  const overnight = trip.returnDate !== trip.date;
+  const upDay = snowOn(input.forecast, trip.date);
+  const backDay = snowOn(input.forecast, trip.returnDate);
+  const snow = (gate: Gate | 'both', code: string, level: Answer, text: string) => add(gate, { code, level, text, kind: 'snow' });
+  const snowLines: string[] = [];
+  const snowBoth = (gate: Gate, code: string, level: Answer, text: string) => {
+    snow(gate, code, level, text);
+    snowLines.push(text);
+  };
+
+  if (upDay.complete) {
+    const before = upDay.until(atTunnel);
+    if (before.mm >= LIMITS.heavyMm) snowBoth('up', 'heavy-up', 'DONT_GO', `Heavy snow is forecast before you reach the tunnel (${before.mm} mm).`);
+    else if (isLight(before)) snow('up', 'light-up', 'CALL_FIRST', `Some snow is forecast before you reach the tunnel (${before.mm} mm).`);
+    if (overnight && before.mm < LIMITS.heavyMm && upDay.total >= LIMITS.heavyMm)
+      snowBoth('up', 'heavy-arrival-day', 'CALL_FIRST', `Heavy snow is forecast later on the day you drive up (${upDay.total} mm).`);
+  }
+  if (backDay.complete) {
+    const sameDay = homeBy.slice(0, 10) === trip.returnDate;
+    const end = sameDay ? homeBy : `${trip.returnDate}T23:59`;
+    const label = sameDay ? `by ${clock(homeBy)}` : 'by midnight';
+    const window = backDay.until(end);
+    if (window.mm >= LIMITS.heavyMm) snowBoth('back', 'heavy-back', 'DONT_GO', `Heavy snow is forecast ${label}, too close to your drive home (${window.mm} mm).`);
+    else if (backDay.total >= LIMITS.heavyMm) snowBoth('back', 'heavy-later', 'CALL_FIRST', `Heavy snow is forecast later that day (${backDay.total} mm by midnight). Do not stay late.`);
+    else if (isLight(window)) snowBoth('back', 'light-back', 'CALL_FIRST', `Some snow is forecast ${label} (${window.mm} mm).`);
+  }
+  if (!upDay.complete || !backDay.complete) snow('both', 'no-forecast', 'CALL_FIRST', 'We do not have the full snow forecast for this trip.');
+
+  for (const [gate, date] of [['up', trip.date], ['back', trip.returnDate]] as [Gate, string][]) {
+    const past = Array.from({ length: LIMITS.iceDays }, (_, i) => snowOn(input.forecast, addDays(date, -1 - i)));
+    if (past.some((d) => d.total >= LIMITS.heavyMm)) snow(gate, 'ice', 'CALL_FIRST', 'Ice is likely. Heavy snow was forecast in the past 3 days.');
+    else if (past.some((d) => !d.complete)) snow(gate, 'past-unknown', 'CALL_FIRST', 'We do not have snow data for all of the past 3 days, so there may be ice.');
+  }
+
+  const anySnow = [upDay, backDay].some((d) => d.total > 0);
+  if (anySnow) advice.push('Snow is in the forecast, so cars may be held at Solang on the way up or at Sissu on the way back.');
+
+  // 3. News
+  for (const n of input.news) {
+    const effect = newsEffect(n, input.now, trip.date);
+    if (effect === 'warn')
+      add('both', {
+        code: 'news', level: 'CALL_FIRST', kind: 'news',
+        text: `Don’t leave yet. Reported at ${clock(n.reportedAt!)}: ${n.summary}`,
+        source: { name: n.sourceName, url: n.url, kind: 'news' },
+      });
+    if (effect === 'watch') advice.push(`Reported at ${clock(n.reportedAt!)}: ${n.summary} Check again before your trip.`);
+  }
+
+  // 4. Is our information old?
+  const limit = anySnow || upOrders.length || backOrders.length ? LIMITS.staleHoursInWinter : LIMITS.staleHours;
+  for (const [what, at] of [['orders', input.ordersCheckedAt], ['forecast', input.forecastCheckedAt]] as [string, string | null][]) {
+    const age = at ? hoursBetween(at, input.now) : Infinity;
+    if (age > limit)
+      add('both', {
+        code: `stale-${what}`, level: 'CALL_FIRST', kind: 'data',
+        text: at ? `We last checked the ${what} ${Math.floor(age)} hours ago. Do not rely on this answer.` : `We could not check the ${what}. Do not rely on this answer.`,
+      });
+  }
+
+  // 5. Advice that never changes the answer
+  if (isRushDay(trip.date)) advice.push('Rush day: long jams are common on weekends and around Christmas. Start early or choose a quieter day.');
+
+  const gate = (g: Gate): GateResult => {
+    const mine = reasons.filter((r) => r.gate === g).sort((a, b) => RANK[b.level] - RANK[a.level]);
+    return { status: worst(mine.map((r) => r.level)), reasons: mine };
+  };
+  const up = gate('up');
+  const back = gate('back');
+  const inForce = [...new Map([...upOrders, ...backOrders].map((o) => [o.id, o])).values()];
+
+  return {
+    answer: worst([up.status, back.status]),
+    up,
+    back,
+    officials: inForce.length ? inForce.map(describe) : ['No restriction found in the sources we checked.'],
+    snowWarning: snowLines.length
+      ? snowLines.join(' ')
+      : upDay.complete && backDay.complete ? 'No heavy or light snow warning for your timings.' : 'Forecast missing for this trip.',
+    advice,
+  };
+}
+
+// ---------- what would change this answer? ----------
+export function whatWouldChange(trip: Trip, input: Inputs): Change[] {
+  const now = evaluate(trip, input).answer;
+  if (now === 'NO_CONFLICT') return [];
+
+  const single: { label: string; trip: Trip }[] = [];
+  const with4x4: Car = '4x4';
+  if (trip.car === 'small') single.push({ label: 'Go in a 4x4', trip: { ...trip, car: with4x4 } });
+  if (trip.leaveSissu > '14:00') single.push({ label: 'Leave Sissu by 2 PM', trip: { ...trip, leaveSissu: '14:00' } });
+  if (!trip.hasRoom) single.push({ label: 'Book a room in Lahaul', trip: { ...trip, hasRoom: true } });
+  const opens = activeOrders(input.orders, input.now, trip.date).map((o) => o.openFrom).filter((x): x is string => !!x).sort().pop();
+  if (opens) {
+    const start = addHours(`${trip.date}T${opens}`, -LIMITS.hoursManaliToTunnel).slice(11);
+    if (trip.leaveManali < start) single.push({ label: `Leave Manali at ${clock(start)}`, trip: { ...trip, leaveManali: start } });
+  }
+
+  const better = (list: typeof single): Change[] =>
+    list
+      .filter((c) => !tripProblem(c.trip, input.now))
+      .map((c) => ({ label: c.label, answer: evaluate(c.trip, input).answer }))
+      .filter((c) => RANK[c.answer] < RANK[now]);
+
+  const one = better(single);
+  if (one.length) return one;
+  // Nothing helps alone, so try two changes together.
+  return better(
+    single.flatMap((a, i) =>
+      single.slice(i + 1).map((b) => {
+        const merged = { ...trip } as Trip;
+        for (const c of [a, b]) for (const k of Object.keys(c.trip) as (keyof Trip)[]) if (c.trip[k] !== trip[k]) Object.assign(merged, { [k]: c.trip[k] });
+        return { label: `${a.label} and ${b.label[0].toLowerCase()}${b.label.slice(1)}`, trip: merged };
+      }),
+    ),
+  );
+}
