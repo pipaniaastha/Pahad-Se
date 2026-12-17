@@ -13,6 +13,7 @@ export interface Trip {
   returnDate: string; // same as date for a day trip
   hasRoom: boolean;
   chains?: boolean; // snow chains
+  oneWay?: boolean; // not coming back, so only the way there is checked
 }
 
 export interface Route {

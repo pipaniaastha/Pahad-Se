@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, clock, evaluate, LIMITS, MANALI_SISSU, tripProblem, whatWouldChange } from './engine/rules';
-import type { Answer, Car, Gate, GateResult, Inputs, Result, Route, Trip } from './engine/types';
+import type { Answer, Gate, GateResult, Inputs, Result, Route, Trip } from './engine/types';
 import { ORDERS, ORDERS_CHECKED_AT } from './data/orders';
 import { POINT } from './data/forecast';
 import { findRoute, RouteError, routeForecast, type FoundRoute } from './data/route';
 import { REPLAYS, replayInputs } from './data/replays';
 import { PixelScene } from './PixelScene';
-import { CAR_LABEL, CAR_LIST, CarPic, WelcomeCard, type Party, type Plan } from './WelcomeCard';
+import { CAR_LABEL, CAR_LIST, CarPic, dayName, firstPlan, WelcomeCard, type Party, type Plan } from './WelcomeCard';
 
 const TITLE: Record<Answer, string> = { DONT_GO: 'Don’t go.', CALL_FIRST: 'Call first.', NO_CONFLICT: 'No conflict found.' };
 const SHORT: Record<Answer, string> = { DONT_GO: 'Blocked', CALL_FIRST: 'Call first', NO_CONFLICT: 'No conflict' };
@@ -20,6 +20,8 @@ const nowIST = () => {
 const niceDate = (d: string) =>
   new Date(`${d.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const stamp = (t: string | null) => (t ? `${niceDate(t)}, ${clock(t)}` : 'not checked');
+
+const LOW_ROAD_M = 1000; // below this, with no snow forecast, there is nothing for us to check
 
 export default function App() {
   const [mode, setMode] = useState<string>('dec4'); // a replay id, or "live"
@@ -35,28 +37,22 @@ export default function App() {
   const hold = () => { setPlaying(false); setPausedAt(null); }; // rest at the slider's time
   const [asking, setAsking] = useState(true); // the welcome card
   const [party, setParty] = useState<Party>({ kids: false, elders: false });
-  const [tried, setTried] = useState({ from: 'Manali', to: 'Sissu' });
+  const [tried, setTried] = useState<Plan>(() => firstPlan(nowIST()));
   const asked = useRef(0);
   const route = replay ? MANALI_SISSU : found.route;
 
-  const tomorrow = addDays(nowIST().slice(0, 10), 1);
-  const plan = (next: Route, day = tomorrow, car?: Car, chains?: boolean) => {
-    const far = next.hours > 4; // too far for a comfortable day trip
-    setTrip((t) => ({ car: car ?? t.car, date: day, returnDate: far ? addDays(day, 1) : day, leaveManali: far ? '07:00' : '09:00', leaveSissu: far ? '10:00' : '14:00', hasRoom: false, chains: chains ?? t.chains }));
-    hold();
-  };
   const choose = (id: string) => {
-    asked.current++; setLost(null); setMode(id);
-    const r = REPLAYS.find((x) => x.id === id);
-    if (r) { setTrip(r.trip); hold(); } else plan(found.route);
+    asked.current++; setLost(null); setMode(id); hold();
+    setTrip(REPLAYS.find((x) => x.id === id)!.trip);
   };
   const start = async (p: Plan) => {
     const id = ++asked.current;
-    setAsking(false); setParty(p.party); setTried({ from: p.from, to: p.to });
+    setAsking(false); setParty(p.party); setTried(p); hold();
     setMode('live'); setLost(null); setLoading(true); setLive(null);
+    setTrip({ car: p.car, chains: p.chains, date: p.date, returnDate: p.oneWay ? p.date : p.backDate, leaveManali: p.goAt, leaveSissu: p.backAt, hasRoom: p.hasRoom, oneWay: p.oneWay });
     try {
-      const f = await findRoute(p.from, p.to);
-      if (id === asked.current) { setFound({ ...f }); plan(f.route, p.date, p.car, p.chains); }
+      const f = await findRoute(p.from!, p.to!);
+      if (id === asked.current) setFound({ ...f });
     } catch (e) {
       if (id === asked.current) { setLost(e instanceof RouteError ? e.message : 'The map did not answer. Try again in a minute.'); setLoading(false); }
     }
@@ -69,8 +65,10 @@ export default function App() {
       setLoading(true);
       const base = { orders: ORDERS, ordersCheckedAt: ORDERS_CHECKED_AT, news: [] };
       try {
-        const forecast = await routeForecast(found.spots, LIMITS.snowTempC);
-        if (!gone) setLive({ ...base, now: nowIST(), forecast, forecastCheckedAt: nowIST() });
+        const { hours: forecast, topM } = await routeForecast(found.spots, LIMITS.snowTempC);
+        if (gone) return;
+        if (topM < LOW_ROAD_M && !forecast.some((h) => h.tempC <= LIMITS.snowTempC && h.mm > 0)) setLost(`No snow on this road. It stays below ${LOW_ROAD_M.toLocaleString('en-IN')} m, and PahadSe checks snowy mountain roads.`);
+        setLive({ ...base, now: nowIST(), forecast, forecastCheckedAt: nowIST() });
       } catch {
         // A failed check must show as a failed check, never as a dry day.
         if (!gone) setLive({ ...base, now: nowIST(), forecast: [], forecastCheckedAt: null });
@@ -88,7 +86,9 @@ export default function App() {
   const r = !problem && inputs && !loading ? evaluate(trip, inputs, route) : null;
   const changes = r && inputs ? whatWouldChange(trip, inputs, route) : [];
   const fix = changes[0] && change(changes[0].label);
-  const hour = toHours(trip.leaveSissu || '14:00');
+  const oneWay = !!trip.oneWay;
+  const slide = oneWay ? 'leaveManali' as const : 'leaveSissu' as const; // the time the slider moves
+  const hour = toHours(trip[slide] || '14:00');
   const nights = trip.returnDate && trip.date ? Math.round((Date.parse(trip.returnDate) - Date.parse(trip.date)) / 86_400_000) : 0;
   const [now, setNow] = useState(9); // the clock in the picture, in hours from the first midnight
   const snow = useMemo(() => new Map((inputs?.forecast ?? []).map((h) => [h.time, h.tempC <= LIMITS.snowTempC ? h.mm : 0])), [inputs]);
@@ -100,19 +100,21 @@ export default function App() {
   const shown = ((now % 24) + 24) % 24;
   const falling = trip.date ? snowAt(now) : 0;
   const up = (o: Partial<Trip>) => setTrip({ ...trip, ...o });
-  const overnight = trip.returnDate !== trip.date;
+  const overnight = !oneWay && trip.returnDate !== trip.date;
+  const from = oneWay || overnight ? 6 : 10; // where the slider starts
+  const tooSoon = !lost && !!problem && problem.includes('stay a night');
 
   return (
     <>
       <div className={`stage ${r?.answer ?? ''} ${shown >= 16.9 || shown < 6.6 ? 'late' : ''}`}>
         <PixelScene up={r?.up.status ?? 'CALL_FIRST'} back={r?.back.status ?? 'CALL_FIRST'} car={trip.car} tunnel={route.orders !== 'none'}
           playing={playing} pausedAt={pausedAt} onEnd={hold}
-          leave={toHours(trip.leaveManali || '09:00')} home={hour + nights * 24} snowAt={trip.date ? snowAt : () => 0} onClock={setNow}
+          leave={toHours(trip.leaveManali || '09:00')} home={toHours(trip.leaveSissu || '14:00') + nights * 24} oneWay={oneWay} snowAt={trip.date ? snowAt : () => 0} onClock={setNow}
           onCar={() => setTrip((t) => ({ ...t, car: CAR_LIST[(CAR_LIST.indexOf(t.car) + 1) % CAR_LIST.length] }))} />
 
         <header>
           <p className="brand">PahadSe</p>
-          <button className="where" onClick={() => setAsking(true)}>{lost ? `${tried.from} to ${tried.to}` : `${route.from.split(',')[0]} to ${route.to.split(',')[0]}`}<span>Change trip</span></button>
+          <button className="where" onClick={() => setAsking(true)}>{mode === 'live' && (lost || loading) ? `${tried.from?.name} to ${tried.to?.name}` : `${route.from.split(',')[0]} to ${route.to.split(',')[0]}`}<span>Change trip</span></button>
           <nav aria-label="Choose a day">
             <button aria-pressed={mode === 'live'} onClick={() => setAsking(true)}>My trip</button>
             {REPLAYS.map((x) => <button key={x.id} aria-pressed={mode === x.id} aria-label={`Replay ${x.tab}`} onClick={() => choose(x.id)}>{x.tab}</button>)}
@@ -123,9 +125,9 @@ export default function App() {
           <button onClick={() => { if (playing) { setPausedAt(now); setPlaying(false); } else setPlaying(true); }}>{playing ? 'Stop' : pausedAt !== null ? 'Carry on' : 'Play the day'}</button></p>
 
         <main>
-          <h1>{overnight ? 'Will we get home?' : 'Will we get home tonight?'}</h1>
+          <h1>{oneWay ? 'Will we get there?' : overnight ? 'Will we get home?' : 'Will we get home tonight?'}</h1>
           <div className="board" aria-live="polite">
-            {problem ? <><p>{problem}</p><button className="fix" onClick={() => setAsking(true)}>Change trip</button></> : !r ? <p>Checking the forecast…</p> : (
+            {problem ? <><p>{problem}</p>{tooSoon && <button className="fix" onClick={() => setTrip({ ...trip, returnDate: addDays(trip.returnDate, 1), leaveSissu: '10:00' })}>Stay one night</button>} <button className="fix" onClick={() => setAsking(true)}>Change trip</button></> : !r ? <p>Checking the forecast…</p> : (
               <>
                 <h2>{TITLE[r.answer]}</h2>
                 <p>{mainReason(r)?.text ?? 'Nothing in our sources goes against this trip.'}</p>
@@ -140,25 +142,25 @@ export default function App() {
           {r && inputs && <Proof r={r} inputs={inputs} route={route} />}
         </main>
 
-        {r && <><GateSign gate="up" g={r.up} /><GateSign gate="back" g={r.back} /></>}
+        {r && <><GateSign gate="up" g={r.up} />{!oneWay && <GateSign gate="back" g={r.back} />}</>}
         <p className="town start">{route.from.split(',')[0]}</p><p className="town end">{route.to.split(',')[0]}</p>
 
         <form className="controls" onSubmit={(e) => e.preventDefault()}>
           <div className="cars" role="group" aria-label="Your car">
             {CAR_LIST.map((c) => <button type="button" key={c} aria-pressed={trip.car === c} onClick={() => up({ car: c })}><CarPic car={c} />{CAR_LABEL[c]}</button>)}
           </div>
-          {mode === 'live' && <label className="day">Going on<input type="date" value={trip.date} onChange={(e) => up({ date: e.target.value, returnDate: overnight && e.target.value ? addDays(e.target.value, 1) : e.target.value })} /></label>}
-          <label className="time"><span><span>Leave {route.to.split(',')[0]} at <b>{trip.leaveSissu ? clock(trip.leaveSissu) : '…'}</b></span><span>Snow each hour</span></span>
-            <SnowBars at={(h) => (trip.returnDate ? snowAt(h + nights * 24) : 0)} />
-            <input type="range" onPointerDown={hold} min={10} max={22} step={0.5} value={hour || 14} aria-valuetext={trip.leaveSissu && clock(trip.leaveSissu)}
-              onChange={(e) => { const v = Number(e.target.value); hold(); up({ leaveSissu: `${String(Math.floor(v)).padStart(2, '0')}:${v % 1 ? '30' : '00'}` }); }} />
+          {mode === 'live' && <p className="dates"><b>{dayName(trip.date, nowIST())}</b>{oneWay ? 'One way' : overnight ? `Back ${dayName(trip.returnDate, nowIST())}` : 'Back the same day'}</p>}
+          <label className="time"><span><span>Leave {(oneWay ? route.from : route.to).split(',')[0]} at <b>{trip[slide] ? clock(trip[slide]) : '…'}</b></span><span>Snow each hour</span></span>
+            <SnowBars from={from} at={(h) => (trip.returnDate ? snowAt(h + (oneWay ? 0 : nights * 24)) : 0)} />
+            <input type="range" onPointerDown={hold} min={from} style={{ '--dusk': `${((17.2 - from) / (22 - from)) * 100}%` } as CSSProperties} max={22} step={0.5} value={hour || 14} aria-valuetext={trip[slide] && clock(trip[slide])}
+              onChange={(e) => { const v = Number(e.target.value); hold(); up({ [slide]: `${String(Math.floor(v)).padStart(2, '0')}:${v % 1 ? '30' : '00'}` }); }} />
           </label>
         </form>
       </div>
 
-      <WelcomeCard open={asking} min={nowIST().slice(0, 10)} max={addDays(nowIST().slice(0, 10), 9)} onClose={() => setAsking(false)}
-        start={{ ...(lost ? tried : { from: found.route.from, to: found.route.to }), date: mode === 'live' && trip.date ? trip.date : tomorrow, car: trip.car, chains: !!trip.chains, party }}
-        onPlan={start} onWatch={() => { setAsking(false); choose('dec4'); setPlaying(true); }} />
+      <WelcomeCard open={asking} now={nowIST()} onClose={() => setAsking(false)} onPlan={start}
+        start={mode === 'live' ? { ...tried, car: trip.car, chains: !!trip.chains, hasRoom: trip.hasRoom, goAt: trip.leaveManali, backAt: trip.leaveSissu, backDate: trip.returnDate } : tried}
+        onWatch={() => { setAsking(false); choose('dec4'); setPlaying(true); }} />
 
       {inputs && !lost && <Details party={party} r={r} trip={trip} inputs={inputs} set={setTrip} note={replay} found={replay ? null : found} route={route} />}
     </>
@@ -168,9 +170,9 @@ export default function App() {
 const toHours = (t: string) => Number(t.slice(0, 2)) + Number(t.slice(3)) / 60;
 
 /** Forecast snow for each hour, lined up with the slider below it. */
-function SnowBars({ at }: { at: (hour: number) => number }) {
-  const hours = Array.from({ length: 12 }, (_, i) => at(10 + i));
-  return <span className="bars" role="img" aria-label={hours.some((m) => m > 0) ? 'Snow forecast for each hour' : 'No snow forecast'}>{hours.map((m, i) => <i key={i} style={{ height: m > 0 ? `${Math.min(100, 14 + m * 15)}%` : '0' }} />)}</span>;
+function SnowBars({ at, from }: { at: (hour: number) => number; from: number }) {
+  const hours = Array.from({ length: 22 - from }, (_, i) => at(from + i));
+  return <span className="bars" style={{ gridTemplateColumns: `repeat(${hours.length}, 1fr)` }} role="img" aria-label={hours.some((m) => m > 0) ? 'Snow forecast for each hour' : 'No snow forecast'}>{hours.map((m, i) => <i key={i} style={{ height: m > 0 ? `${Math.min(100, 14 + m * 15)}%` : '0' }} />)}</span>;
 }
 
 /** A small note under the board: who said it, when, and the link. */
@@ -222,7 +224,6 @@ function Details({ r, trip, inputs, set, note, found, route, party }: {
         <summary>Change more</summary>
         <div className="row">
           <label>Leave {route.from}<input type="time" value={trip.leaveManali} onChange={(e) => up({ leaveManali: e.target.value })} /></label>
-          <label className="tick"><input type="checkbox" checked={trip.returnDate !== trip.date} onChange={(e) => trip.date && up({ returnDate: e.target.checked ? addDays(trip.date, 1) : trip.date })} />Back the next day</label>
           {trip.car === 'small' && <label className="tick"><input type="checkbox" checked={!!trip.chains} onChange={(e) => up({ chains: e.target.checked })} />We have snow chains</label>}
           {tracked && <label className="tick"><input type="checkbox" checked={trip.hasRoom} onChange={(e) => up({ hasRoom: e.target.checked })} />Room booked in Lahaul</label>}
         </div>
@@ -257,7 +258,7 @@ function Details({ r, trip, inputs, set, note, found, route, party }: {
           <div className="cols">
             <section>{sources.map((x) => <p key={x.url}>{x.kind === 'news' ? 'News report' : 'Official order'}: <a href={x.url}>{x.name}</a></p>)}
               <p>{tracked ? `Orders checked ${stamp(inputs.ordersCheckedAt)}.` : 'Road orders are not tracked here yet.'}</p><p>Forecast checked {stamp(inputs.forecastCheckedAt)}, from <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0).</p></section>
-<section><p>{found?.km ? <>Snow is checked at {found.spots.length} points along {found.km} km of road. The snowiest point counts each hour. We allow {route.hours} hours each way. Road from <a href="https://project-osrm.org/">OSRM</a>, map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</>
+<section><p>{found?.km ? <>Snow is checked at {found.spots.length} points along {found.km} km of road. The snowiest point counts each hour. We allow {route.hours} hours each way. Road from <a href="https://project-osrm.org/">OSRM</a>, place search by <a href="https://photon.komoot.io/">Photon</a>, map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</>
               : <>Snow is checked at one point near the tunnel ({POINT.lat}° N, {POINT.lon}° E, 3,060 m).</>} The snow limits are ours, not official.</p></section>
             {note && <section><p><b>Replay.</b> The app knows only what was published by {stamp(note.now)}. {note.note}</p></section>}
           </div>

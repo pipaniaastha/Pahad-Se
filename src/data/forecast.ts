@@ -6,7 +6,7 @@ import saved from './forecast-saved.json';
 export const SAVED_FORECAST = saved as ForecastHour[];
 export const POINT = { lat: 32.3023, lon: 77.1273 };
 
-export interface OpenMeteo { hourly: { time: string[]; temperature_2m: (number | null)[]; precipitation: (number | null)[] } }
+export interface OpenMeteo { elevation?: number; hourly: { time: string[]; temperature_2m: (number | null)[]; precipitation: (number | null)[] } }
 
 export function parseForecast(d: OpenMeteo): ForecastHour[] {
   // Drop empty hours, so a day with gaps counts as missing instead of dry.

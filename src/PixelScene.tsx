@@ -10,6 +10,7 @@ interface Props {
   snowAt: (hour: number) => number; // forecast snow in mm for that hour
   onClock: (hour: number) => void;
   onCar: () => void;
+  oneWay?: boolean; // the car stays at the far end
   tunnel: boolean; // draw the Atal Tunnel, or an open mountain road
   playing: boolean; // only true after someone presses play
   pausedAt: number | null; // where Stop was pressed. null: show the time they leave for home
@@ -210,7 +211,8 @@ export function PixelScene(props: Props) {
       raf = requestAnimationFrame(draw);
       if (now - last < 50 || !W) return;
       const dt = Math.min(120, now - last); last = now;
-      const { up, back, car, leave, home: goHome, snowAt, onClock, tunnel, playing, pausedAt, onEnd } = live.current;
+      const { up, back, car, leave, home: homeTime, snowAt, onClock, tunnel, playing, pausedAt, onEnd, oneWay } = live.current;
+      const goHome = oneWay ? leave + 900 : homeTime;
       const rest = still || !playing;
       const { road, x } = layout(W, H); const cw = 18;
       const g1 = x.gate1 - cw - 3; const g2 = x.gate2 + 5;
@@ -219,13 +221,13 @@ export function PixelScene(props: Props) {
       const p = play.current;
       const atG1 = leave + 1.2; const inSissu = Math.min(leave + 2.5, goHome); const atG2 = goHome + 0.3;
       const stuckUp = up === 'DONT_GO'; const stuckBack = back === 'DONT_GO';
-      const end = stuckUp ? atG1 + 4 : stuckBack ? Math.max(goHome + 5, Math.ceil(goHome / 24) * 24) : goHome + 2;
-      if (rest) p.clock = pausedAt ?? goHome;
+      const end = stuckUp ? atG1 + 4 : oneWay ? inSissu + 1 : stuckBack ? Math.max(goHome + 5, Math.ceil(goHome / 24) * 24) : goHome + 2;
+      if (rest) p.clock = pausedAt ?? (oneWay ? leave : goHome);
       else if (p.hold > 0) p.hold -= dt;
       else {
         const waiting = (stuckUp && p.clock > atG1) || (p.clock > inSissu && p.clock < goHome) || (stuckBack && p.clock > atG2);
         const before = p.clock;
-        p.clock += dt / 1000 * (waiting ? (goHome - leave > 24 && p.clock < goHome ? 5 : 1.7) : 0.6);
+        p.clock += dt / 1000 * (waiting ? (goHome - leave > 24 && p.clock < goHome ? (oneWay ? 0.6 : Math.max(5, (goHome - leave) / 6)) : 1.7) : 0.6);
         for (const [gate, a] of [[atG1, up], [atG2, back]] as [number, Answer][]) if (a === 'CALL_FIRST' && before < gate && p.clock >= gate) p.hold = 1100;
         if (p.clock >= goHome && before < goHome) p.hold = Math.max(p.hold, 500);
         if (p.clock >= end) { p.clock = end; if (done) { done = false; onEnd(); } else { p.hold = 2200; done = true; } } else done = false;
@@ -278,7 +280,7 @@ export function PixelScene(props: Props) {
       if (dark > 0.15 && !inside) { c.fillStyle = 'rgba(255,226,140,.45)'; for (let i = 0; i < 9; i++) c.fillRect(home ? carX - 2 - i : carX + cw + 1 + i, carY + 4 - Math.floor(i / 4), 1, 2 + Math.floor(i / 2)); }
       houses.forEach((hx, n) => { for (let i = 0; i < 4; i++) { const r = ((now / 900 + i + n * 0.4) % 4); c.fillStyle = `rgba(240,246,252,${0.75 - r * 0.18})`; c.fillRect(hx + 10 + Math.round(Math.sin(r * 1.6 + n) * 1.5), road(hx) - 20 - Math.round(r * 4), 2 + (r > 2 ? 1 : 0), 2); } });
 
-      ([[x.gate1, up, false, !home], [x.gate2, back, !home && !rest, home]] as [number, Answer, boolean, boolean][]).forEach(([px, a, letIn, active]) => {
+      ([[x.gate1, up, false, !home], [x.gate2, back, !home && !rest, home]] as [number, Answer, boolean, boolean][]).slice(0, oneWay ? 1 : 2).forEach(([px, a, letIn, active]) => {
         const gx = Math.round(px); const y = road(gx) + 1;
         // Red, amber or blue light. The gate ahead of the car pulses, and all lights grow at night.
         const beat = active && !still ? 0.5 + Math.sin(now / (a === 'DONT_GO' ? 190 : 420)) * 0.5 : 0.4;

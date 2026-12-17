@@ -105,9 +105,10 @@ export const isRushDay = (date: string) => {
 export function tripProblem(t: Trip, now: string, route: Route = MANALI_SISSU): string | null {
   if (!t.date || !t.leaveManali || !t.leaveSissu || !t.returnDate) return 'Fill in the date and both times.';
   if (`${t.date}T${t.leaveManali}` < now) return 'That start time has already passed. Choose a later one.';
+  if (t.oneWay) return null;
   if (t.returnDate < t.date) return 'The return date is before the trip.';
   if (hoursBetween(`${t.date}T${t.leaveManali}`, `${t.returnDate}T${t.leaveSissu}`) < route.hours)
-    return `Allow at least ${route.hours} hours between leaving ${route.from} and leaving ${route.to}.`;
+    return `Allow at least ${route.hours} hours between leaving ${route.from} and leaving ${route.to}. Start back later or stay a night.`;
   return null;
 }
 
@@ -121,12 +122,13 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
   const full = route.orders === 'full';
   const there = full ? 'the tunnel' : route.to;
   const atTunnel = addHours(`${trip.date}T${trip.leaveManali}`, route.hours);
-  const homeBy = addHours(`${trip.returnDate}T${trip.leaveSissu}`, route.hours + LIMITS.hoursSpare);
+  const there2 = addHours(atTunnel, trip.oneWay ? LIMITS.hoursSpare : 0); // a one-way trip gets its spare time here
+  const homeBy = trip.oneWay ? there2 : addHours(`${trip.returnDate}T${trip.leaveSissu}`, route.hours + LIMITS.hoursSpare);
 
   // 1. Orders
   const known = route.orders === 'none' ? [] : input.orders;
   const upOrders = activeOrders(known, input.now, trip.date);
-  const backOrders = activeOrders(known, input.now, trip.returnDate);
+  const backOrders = trip.oneWay ? [] : activeOrders(known, input.now, trip.returnDate);
   if (!full)
     add('both', {
       code: 'orders-unknown', level: 'CALL_FIRST', kind: 'data',
@@ -160,9 +162,9 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
   }
 
   // 2. Snow
-  const overnight = trip.returnDate !== trip.date;
+  const overnight = !trip.oneWay && trip.returnDate !== trip.date;
   const upDay = snowOn(input.forecast, trip.date);
-  const backDay = snowOn(input.forecast, trip.returnDate);
+  const backDay = snowOn(input.forecast, trip.oneWay ? trip.date : trip.returnDate);
   const snow = (gate: Gate | 'both', code: string, level: Answer, text: string) => add(gate, { code, level, text, kind: 'snow' });
   const snowLines: string[] = [];
   const snowBoth = (gate: Gate, code: string, level: Answer, text: string) => {
@@ -170,17 +172,17 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
     snowLines.push(text);
   };
 
-  const before = snowUntil(input.forecast, trip.date, atTunnel);
-  const window = snowUntil(input.forecast, trip.returnDate, homeBy);
+  const before = snowUntil(input.forecast, trip.date, there2);
+  const window = snowUntil(input.forecast, trip.oneWay ? trip.date : trip.returnDate, homeBy);
   const complete = upDay.complete && backDay.complete && before.complete && window.complete;
 
   if (upDay.complete && before.complete) {
     if (before.mm >= LIMITS.heavyMm) snowBoth('up', 'heavy-up', 'DONT_GO', `Heavy snow is forecast before you reach ${there} (${before.mm} mm).`);
     else if (isLight(before)) snow('up', 'light-up', 'CALL_FIRST', `Some snow is forecast before you reach ${there} (${before.mm} mm).`);
-    if (overnight && before.mm < LIMITS.heavyMm && upDay.total >= LIMITS.heavyMm)
+    if ((overnight || trip.oneWay) && before.mm < LIMITS.heavyMm && upDay.total >= LIMITS.heavyMm)
       snowBoth('up', 'heavy-arrival-day', 'CALL_FIRST', `Heavy snow is forecast later on the day you drive up (${upDay.total} mm).`);
   }
-  if (backDay.complete && window.complete) {
+  if (!trip.oneWay && backDay.complete && window.complete) {
     const label = homeBy === `${addDays(trip.returnDate, 1)}T00:00` ? 'by midnight' : `by ${clock(homeBy)}${homeBy.slice(0, 10) === trip.returnDate ? '' : ' the next day'}`;
     if (window.mm >= LIMITS.heavyMm) snowBoth('back', 'heavy-back', 'DONT_GO', `Heavy snow is forecast ${label}, too close to your drive home (${window.mm} mm).`);
     else if (backDay.total >= LIMITS.heavyMm) snowBoth('back', 'heavy-later', 'CALL_FIRST', `Heavy snow is forecast later that day (${backDay.total} mm by midnight). Do not stay late.`);
@@ -230,10 +232,13 @@ export function evaluate(trip: Trip, input: Inputs, route: Route = MANALI_SISSU)
   }
 
   // 5. Advice that never changes the answer
+  const arrive = trip.oneWay ? atTunnel : addHours(`${trip.returnDate}T${trip.leaveSissu}`, route.hours);
+  if (arrive.slice(11) >= '17:30' || arrive.slice(11) < '07:00') advice.push(`You would still be driving after dark, around ${clock(arrive)}. Wet roads can freeze then.`);
+  if (overnight && !trip.hasRoom && !trip.oneWay) advice.push(`You are staying the night, so book a room in ${route.to} before you leave.`);
   if (isRushDay(trip.date)) advice.push('Rush day: long jams are common on weekends and around Christmas. Start early or choose a quieter day.');
 
   const gate = (g: Gate): GateResult => {
-    const mine = reasons.filter((r) => r.gate === g).sort((a, b) => RANK[b.level] - RANK[a.level]);
+    const mine = reasons.filter((r) => r.gate === g && !(g === 'back' && trip.oneWay)).sort((a, b) => RANK[b.level] - RANK[a.level]);
     return { status: worst(mine.map((r) => r.level)), reasons: mine };
   };
   const up = gate('up');
@@ -261,7 +266,7 @@ export function whatWouldChange(trip: Trip, input: Inputs, route: Route = MANALI
   const with4x4: Car = '4x4';
   if (trip.car !== '4x4') single.push({ label: 'Go in a 4x4', trip: { ...trip, car: with4x4 } });
   if (trip.car === 'small' && !trip.chains) single.push({ label: 'Fit snow chains', trip: { ...trip, chains: true } });
-  if (trip.leaveSissu > '14:00') single.push({ label: `Leave ${route.to} by 2 PM`, trip: { ...trip, leaveSissu: '14:00' } });
+  if (!trip.oneWay && trip.leaveSissu > '14:00') single.push({ label: `Leave ${route.to} by 2 PM`, trip: { ...trip, leaveSissu: '14:00' } });
   if (!trip.hasRoom && route.orders !== 'none') single.push({ label: 'Book a room in Lahaul', trip: { ...trip, hasRoom: true } });
   const opens = activeOrders(input.orders, input.now, trip.date).map((o) => o.openFrom).filter((x): x is string => !!x).sort().pop();
   if (opens && route.orders === 'full') {

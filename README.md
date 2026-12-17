@@ -24,6 +24,13 @@ Fixed rules decide. They are in `src/engine/rules.ts`, with tests beside them. N
 - The December orders come from news reports, and the page says so.
 - The replays use day-ahead forecasts and only the orders published by that moment.
 
+## Trips
+
+- **Places** must be chosen from the suggestions, because names repeat. There is a Manali in Chennai too.
+- **Same day, later days or one way.** One way checks only the way there.
+- **The forecast covers 10 days,** so both dates must fall inside it.
+- **Low roads with no snow** get a plain message instead of an answer.
+
 ## Vehicles
 
 Police orders depend on the type of vehicle, not its size, so there are four choices: normal car (with or without snow chains), 4x4, bike, and tempo or bus.
@@ -41,6 +48,6 @@ Police orders depend on the type of vehicle, not its size, so there are four cho
 
 ## Built with
 
-React, Vite, TypeScript and Vitest. Forecast and place search by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Roads by [OSRM](https://project-osrm.org/), map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Fonts: Jersey 15 and Mukta (SIL Open Font License). The pixel scene is original and drawn in code (`src/PixelScene.tsx`).
+React, Vite, TypeScript and Vitest. Forecast by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Place suggestions by [Photon](https://photon.komoot.io/). Roads by [OSRM](https://project-osrm.org/), map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. Fonts: Jersey 15 and Mukta (SIL Open Font License). The pixel scene is original and drawn in code (`src/PixelScene.tsx`).
 
 **AI tools used:** Claude (planning, rules, tests, page design and pixel scene). Add any others here.

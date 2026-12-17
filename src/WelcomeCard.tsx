@@ -1,27 +1,61 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Car } from './engine/types';
-import { PLACES } from './data/route';
+import { addDays, clock } from './engine/rules';
+import { known, type Place } from './data/places';
+import { PlaceInput } from './PlaceInput';
 import { CARS, house, rounded, sprite, tree, windows } from './PixelScene';
 
 export interface Party { kids: boolean; elders: boolean }
-export interface Plan { from: string; to: string; date: string; car: Car; chains: boolean; party: Party }
+export interface Plan {
+  from: Place | null; to: Place | null;
+  date: string; goAt: string; backDate: string; backAt: string; oneWay: boolean;
+  car: Car; chains: boolean; hasRoom: boolean; party: Party;
+}
 
-interface Props { open: boolean; start: Plan; min: string; max: string; onClose: () => void; onPlan: (p: Plan) => void; onWatch: () => void }
+const DAYS = 10; // how far the forecast goes
+const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+
+/** "Tomorrow, 18 Dec" instead of a date that can be read two ways. */
+export function dayName(date: string, now: string) {
+  const gap = Math.round((Date.parse(date) - Date.parse(now.slice(0, 10))) / 86_400_000);
+  const d = new Date(`${date}T00:00:00Z`);
+  const day = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `${gap === 0 ? 'Today' : gap === 1 ? 'Tomorrow' : d.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' })}, ${day}`;
+}
+
+export const firstPlan = (now: string): Plan => {
+  const date = addDays(now.slice(0, 10), 1);
+  return { from: known('Manali')!, to: known('Sissu')!, date, goAt: '09:00', backDate: date, backAt: '14:00', oneWay: false, car: 'small', chains: false, hasRoom: false, party: { kids: false, elders: false } };
+};
+
+interface Props { open: boolean; start: Plan; now: string; onClose: () => void; onPlan: (p: Plan) => void; onWatch: () => void }
 
 export const CAR_LIST: Car[] = ['small', '4x4', 'bike', 'bus'];
-export const CAR_LABEL: Record<Car, string> = { small: 'Normal car', '4x4': '4x4', bike: 'Bike', bus: 'Tempo or bus' };
-const HINT: Record<Car, string> = { small: 'Swift, Creta', '4x4': 'Thar, Jimny', bike: 'or scooter', bus: 'over 10 seats' };
+export const CAR_LABEL: Record<Car, string> = { small: 'Normal car', '4x4': '4x4', bike: 'Bike', bus: 'Tempo, bus' };
+const HINT: Record<Car, string> = { small: 'Swift, Creta', '4x4': 'Thar, Jimny', bike: 'or scooter', bus: '10+ seats' };
 
 /** The first thing people see: five easy questions, no map words. */
-export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }: Props) {
+export function WelcomeCard({ open, start, now, onClose, onPlan, onWatch }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [p, setP] = useState(start);
+  const [missing, setMissing] = useState(false);
   const set = (o: Partial<Plan>) => setP((x) => ({ ...x, ...o }));
+  const today = now.slice(0, 10);
+  const soon = HALF_HOURS.filter((t) => p.date !== today || t > now.slice(11)); // no start times that have passed
+  const days = (from: string, count: number) => Array.from({ length: count }, (_, i) => addDays(from, i)).filter((d) => d < addDays(today, DAYS));
+  const nights = Math.round((Date.parse(p.backDate) - Date.parse(p.date)) / 86_400_000);
+  const goDay = (date: string) => {
+    const last = addDays(today, DAYS - 1);
+    const back = addDays(date, Math.max(0, nights)); // keep the same number of nights
+    const times = HALF_HOURS.filter((t) => date !== today || t > now.slice(11));
+    set({ date, backDate: back > last ? last : back, goAt: times.includes(p.goAt) ? p.goAt : times[0] ?? '23:30' });
+  };
+  const same = !!p.from && !!p.to && Math.abs(p.from.lat - p.to.lat) + Math.abs(p.from.lon - p.to.lon) < 0.01;
   const who = (o: Partial<Party>) => set({ party: { ...p.party, ...o } });
 
   useEffect(() => {
     const d = box.current!;
-    if (open && !d.open) { setP(start); d.showModal(); d.querySelector('h2')?.focus(); }
+    if (open && !d.open) { setP(start); setMissing(false); d.showModal(); d.querySelector('h2')?.focus(); }
     if (!open && d.open) d.close();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -32,14 +66,29 @@ export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }:
       <div className="paper">
         <CozyHome />
         <button type="button" className="x" aria-label="Close" onClick={() => box.current?.close()}>×</button>
-        <form onSubmit={(e) => { e.preventDefault(); onPlan(p); }}>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); if (!p.from || !p.to || same) setMissing(true); else onPlan(p); }}>
           <h2 id="card-title" tabIndex={-1}>Going to the snow?</h2>
           <p className="lead">Tell us your trip. We’ll check if you can get back home.</p>
 
           <div className="trip">
-            <label>From<input required list="places" value={p.from} placeholder="Manali" onFocus={(e) => e.target.select()} onChange={(e) => set({ from: e.target.value })} /></label>
-            <label>To<input required list="places" value={p.to} placeholder="Sissu" onFocus={(e) => e.target.select()} onChange={(e) => set({ to: e.target.value })} /></label>
-            <label className="when">Which day?<input required type="date" min={min} max={max} value={p.date} onChange={(e) => set({ date: e.target.value })} /></label>
+            <PlaceInput label="From" end="from" value={p.from} onPick={(from) => set({ from })} wrong={missing && (!p.from || same)} />
+            <button type="button" className="swap" aria-label="Swap from and to" onClick={() => set({ from: p.to, to: p.from })}><i /><i /></button>
+            <PlaceInput label="To" end="to" value={p.to} onPick={(to) => set({ to })} wrong={missing && (!p.to || same)} />
+          </div>
+          {missing && (!p.from || !p.to || same) && <p className="oops" role="alert">{same ? 'From and To are the same place.' : 'Choose both places from the list.'}</p>}
+
+          <div className="legs">
+            <fieldset><legend>Going</legend>
+              <select aria-label="Going on" value={p.date} onChange={(e) => goDay(e.target.value)}>{days(today, DAYS).filter((d) => d !== today || now.slice(11) < '23:30').map((d) => <option key={d} value={d}>{dayName(d, now)}</option>)}</select>
+              <select aria-label="Start at" value={p.goAt} onChange={(e) => set({ goAt: e.target.value })}>{soon.map((t) => <option key={t} value={t}>{clock(t)}</option>)}</select>
+            </fieldset>
+            <fieldset><legend>Coming back</legend>
+              <select aria-label="Coming back on" value={p.oneWay ? 'no' : p.backDate} onChange={(e) => set(e.target.value === 'no' ? { oneWay: true } : { oneWay: false, backDate: e.target.value })}>
+                {days(p.date, DAYS).map((d) => <option key={d} value={d}>{d === p.date ? 'Same day' : d === addDays(p.date, 1) ? `Next day, ${dayName(d, now).split(', ')[1]}` : dayName(d, now)}</option>)}
+                <option value="no">One way, no return</option>
+              </select>
+              {!p.oneWay && <select aria-label="Start back at" value={p.backAt} onChange={(e) => set({ backAt: e.target.value })}>{HALF_HOURS.filter((t) => t >= '05:00' && t <= '22:00' && (nights > 0 || t > p.goAt)).map((t) => <option key={t} value={t}>{clock(t)}</option>)}</select>}
+            </fieldset>
           </div>
 
           <fieldset>
@@ -58,13 +107,15 @@ export function WelcomeCard({ open, start, min, max, onClose, onPlan, onWatch }:
               <label className="tile"><input type="checkbox" checked={adults} onChange={() => set({ party: { kids: false, elders: false } })} /><span><b>Just adults</b></span></label>
               <label className="tile"><input type="checkbox" checked={p.party.kids} onChange={(e) => who({ kids: e.target.checked })} /><span><b>Kids</b></span></label>
               <label className="tile"><input type="checkbox" checked={p.party.elders} onChange={(e) => who({ elders: e.target.checked })} /><span><b>Grandparents</b></span></label>
+              {!p.oneWay && nights > 0 && <label className="room"><input type="checkbox" checked={p.hasRoom} onChange={(e) => set({ hasRoom: e.target.checked })} />Room booked for {nights === 1 ? 'the night' : `${nights} nights`}</label>}
             </div>
           </fieldset>
 
-          <button className="ask">Can we go?</button>
-          <button type="button" className="watch" onClick={onWatch}>Wanna have fun in the snow? Take a ride!</button>
+          <div className="go">
+            <button className="ask">Can we go?</button>
+            <button type="button" className="watch" onClick={onWatch}>Wanna have fun in the snow? Take a ride!</button>
+          </div>
         </form>
-        <datalist id="places">{PLACES.map((x) => <option key={x} value={x} />)}</datalist>
       </div>
     </dialog>
   );
